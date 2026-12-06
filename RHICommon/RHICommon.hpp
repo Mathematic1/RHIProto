@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 #include <cmath>
@@ -23,6 +24,7 @@ namespace RHI
     static constexpr uint32_t kMaxRenderTargets = 8;
     static constexpr uint32_t kMaxVertexAttributes = 8;
     static constexpr uint32_t kMaxBindingSets = 8;
+    static constexpr uint32_t kMaxBindingsPerLayout = 32;
 
     class IBuffer;
     class ITexture;
@@ -31,8 +33,10 @@ namespace RHI
     class IInputLayout;
     class IBindingLayout;
     class IBindingSet;
+    class IDescriptorTable;
     class IGraphicsPipeline;
     class IComputePipeline;
+    class IRenderPass;
     class IFramebuffer;
     class IRHICommandList;
     class IDevice;
@@ -46,8 +50,10 @@ namespace RHI
     typedef std::shared_ptr<IInputLayout> InputLayoutHandle;
     typedef std::shared_ptr<IBindingLayout> BindingLayoutHandle;
     typedef std::shared_ptr<IBindingSet> BindingSetHandle;
+    typedef std::shared_ptr<IDescriptorTable> DescriptorTableHandle;
     typedef std::shared_ptr<IGraphicsPipeline> GraphicsPipelineHandle;
     typedef std::shared_ptr<IComputePipeline> ComputePipelineHandle;
+    typedef std::shared_ptr<IRenderPass> RenderPassHandle;
     typedef std::shared_ptr<IFramebuffer> FramebufferHandle;
     typedef std::shared_ptr<IRHICommandList> CommandListHandle;
     typedef std::shared_ptr<IDevice> DeviceHandle;
@@ -276,7 +282,7 @@ namespace RHI
         IndexBuffer = 1 << 2,
         ConstantBuffer = 1 << 3,
 
-        ShaderResource = 1 << 4,
+        PixelShaderResource = 1 << 4,
         UnorderedAccess = 1 << 5,
 
         RenderTarget = 1 << 6,
@@ -286,7 +292,11 @@ namespace RHI
         CopySource = 1 << 9,
         CopyDestination = 1 << 10,
 
-        Present = 1 << 11
+        Present = 1 << 11,
+        IndirectArgument = 1 << 12,
+        NonPixelShaderResource = 1 << 13,
+
+        ShaderResource = PixelShaderResource | NonPixelShaderResource
     };
 
     ENUM_CLASS_FLAG_OPERATORS(ResourceStates)
@@ -335,10 +345,11 @@ namespace RHI
         UNIFORM_TEXEL_BUFFER = 4,
         STORAGE_TEXEL_BUFFER = 5,
         UNIFORM_BUFFER = 6,
-        STORAGE_BUFFER = 7,
-        UNIFORM_BUFFER_DYNAMIC = 8,
-        STORAGE_BUFFER_DYNAMIC = 9,
-        INPUT_ATTACHMENT = 10,
+        STORAGE_BUFFER_SRV = 7,
+        STORAGE_BUFFER_UAV = 8,
+        UNIFORM_BUFFER_DYNAMIC = 9,
+        STORAGE_BUFFER_DYNAMIC = 10,
+        INPUT_ATTACHMENT = 11,
         MAX_ENUM = 0x7FFFFFFF
     };
 
@@ -736,13 +747,96 @@ namespace RHI
         FramebufferAttachment& setFormat(Format value) { format = value; return *this; }
     };
 
-    /** An aggregate structure with all the data for descriptor set (or descriptor set layout) allocation */
-    struct DescriptorSetInfo
+    struct BindingLayoutItem
     {
-        std::vector<BufferAttachment>       buffers;
-        std::vector<TextureAttachment>      textures;
-        std::vector<TextureArrayAttachment> textureArrays;
-        std::vector<BufferArrayAttachment>  bufferArrays;
+        uint32_t slot = 0;
+        DescriptorType type = DescriptorType::MAX_ENUM;
+        uint32_t count = 1;
+        ShaderStageFlagBits visibility = ShaderStageFlagBits::VERTEX_BIT;
+
+        constexpr BindingLayoutItem &setSlot(uint32_t value) { slot = value; return *this; }
+        constexpr BindingLayoutItem &setType(DescriptorType value) { type = value; return *this; }
+        constexpr BindingLayoutItem &setCount(uint32_t value) { count = value; return *this; }
+        constexpr BindingLayoutItem &setVisibility(ShaderStageFlagBits value) { visibility = value; return *this; }
+
+        bool operator==(const BindingLayoutItem &other) const = default;
+    };
+
+    struct BindingLayoutDesc
+    {
+        uint32_t registerSpace = 0;
+        StaticVector<BindingLayoutItem, kMaxBindingsPerLayout> bindings;
+
+        BindingLayoutDesc &setRegisterSpace(uint32_t value) { registerSpace = value; return *this; }
+        BindingLayoutDesc &addItem(const BindingLayoutItem &value) { bindings.push_back(value); return *this; }
+    };
+
+    struct BindlessLayoutDesc
+    {
+        uint32_t registerSpace = 0;
+        uint32_t mutableBindingSlot = 0;
+        StaticVector<BindingLayoutItem, kMaxBindingsPerLayout> bindings;
+
+        BindlessLayoutDesc &setRegisterSpace(uint32_t value) { registerSpace = value; return *this; }
+        BindlessLayoutDesc &setMutableBindingSlot(uint32_t value) { mutableBindingSlot = value; return *this; }
+        BindlessLayoutDesc &addItem(const BindingLayoutItem &value) { bindings.push_back(value); return *this; }
+    };
+
+    struct BindingSetItem
+    {
+        uint32_t slot = 0;
+        uint32_t arrayElement = 0;
+        DescriptorType type = DescriptorType::MAX_ENUM;
+        IBuffer *buffer = nullptr;
+        ITexture *texture = nullptr;
+        ISampler *sampler = nullptr;
+        uint64_t offset = 0;
+        uint64_t size = 0;
+        TextureSubresource subresource = kAllSubresources;
+
+        static BindingSetItem Buffer(
+            uint32_t slot, DescriptorType type, IBuffer *buffer, uint64_t offset = 0, uint64_t size = 0,
+            uint32_t arrayElement = 0
+        ) {
+            BindingSetItem item{};
+            item.slot = slot;
+            item.arrayElement = arrayElement;
+            item.type = type;
+            item.buffer = buffer;
+            item.offset = offset;
+            item.size = size;
+            return item;
+        }
+
+        static BindingSetItem Texture(
+            uint32_t slot, DescriptorType type, ITexture *texture, ISampler *sampler = nullptr,
+            TextureSubresource subresource = kAllSubresources, uint32_t arrayElement = 0
+        ) {
+            BindingSetItem item{};
+            item.slot = slot;
+            item.arrayElement = arrayElement;
+            item.type = type;
+            item.texture = texture;
+            item.sampler = sampler;
+            item.subresource = subresource;
+            return item;
+        }
+
+        static BindingSetItem Sampler(uint32_t slot, ISampler *sampler, uint32_t arrayElement = 0) {
+            BindingSetItem item{};
+            item.slot = slot;
+            item.arrayElement = arrayElement;
+            item.type = DescriptorType::SAMPLER;
+            item.sampler = sampler;
+            return item;
+        }
+    };
+
+    struct BindingSetDesc
+    {
+        StaticVector<BindingSetItem, kMaxBindingsPerLayout> bindings;
+
+        BindingSetDesc &addItem(const BindingSetItem &value) { bindings.push_back(value); return *this; }
     };
 
     struct VertexInputBindingDesc
@@ -804,11 +898,21 @@ namespace RHI
     class IBindingLayout : public IResource
     {
     public:
+        [[nodiscard]] virtual const BindingLayoutDesc *getDesc() const = 0;
+        [[nodiscard]] virtual const BindlessLayoutDesc *getBindlessDesc() const = 0;
     };
 
     class IBindingSet : public IResource
     {
-        virtual const DescriptorSetInfo &getDesc() const = 0;
+    public:
+        [[nodiscard]] virtual const BindingSetDesc *getDesc() const = 0;
+        [[nodiscard]] virtual IBindingLayout *getLayout() const = 0;
+    };
+
+    class IDescriptorTable : public IBindingSet
+    {
+    public:
+        [[nodiscard]] virtual uint32_t getCapacity() const = 0;
     };
 
     enum CommandQueue : uint8_t
@@ -929,6 +1033,8 @@ namespace RHI
         Format format = Format::UNKNOWN;
         MemoryPropertiesBits memoryProperties = MemoryPropertiesBits::DEVICE_LOCAL_BIT;
         BufferUsage usage = {};
+        ResourceStates initialState = ResourceStates::Common;
+        bool keepInitialState = false;
         std::string debugName;
 
         constexpr BufferDesc& setSize(uint64_t value) { size = value; return *this; }
@@ -941,6 +1047,13 @@ namespace RHI
         constexpr BufferDesc& setIsUniformBuffer(bool value) { usage.isUniformBuffer = value; return *this; }
         constexpr BufferDesc& setIsStorageBuffer(bool value) { usage.isStorageBuffer = value; return *this; }
         constexpr BufferDesc& setIsDrawIndirectBuffer(bool value) { usage.isDrawIndirectBuffer = value; return *this; }
+        constexpr BufferDesc& setInitialState(ResourceStates value) { initialState = value; return *this; }
+        constexpr BufferDesc& setKeepInitialState(bool value) { keepInitialState = value; return *this; }
+        constexpr BufferDesc& enableAutomaticStateTracking(ResourceStates value) {
+            initialState = value;
+            keepInitialState = true;
+            return *this;
+        }
         constexpr BufferDesc& setDebugName(const std::string& value) { debugName = value; return *this; }
     };
 
@@ -1373,12 +1486,18 @@ namespace RHI
         virtual void copyMIPBufferToImage(IBuffer *buffer, ITexture *texture) = 0;
         virtual void copyBuffer(IBuffer *srcBuffer, IBuffer *dstBuffer, size_t size) = 0;
         virtual void writeBuffer(IBuffer *srcBuffer, size_t size, const void *data) = 0;
+        virtual void clearBufferUInt(IBuffer *buffer, uint32_t clearValue) = 0;
         virtual void setPushConstants(const void *data, size_t byteSize) = 0;
 
         virtual void
         beginTrackingTextureState(ITexture *texture, TextureSubresource subresource, ResourceStates states) = 0;
         virtual void setTextureState(ITexture *texture, TextureSubresource subresource, ResourceStates states) = 0;
         virtual void setPermanentTextureState(ITexture *texture, ResourceStates states) = 0;
+        virtual void setEnableUavBarriersForTexture(ITexture *texture, bool enableBarriers) = 0;
+        virtual void beginTrackingBufferState(IBuffer *buffer, ResourceStates states) = 0;
+        virtual void setBufferState(IBuffer *buffer, ResourceStates states) = 0;
+        virtual void setPermanentBufferState(IBuffer *buffer, ResourceStates states) = 0;
+        virtual void setEnableUavBarriersForBuffer(IBuffer *buffer, bool enableBarriers) = 0;
 
         virtual void commitBarriers() = 0;
     };
@@ -1391,16 +1510,25 @@ namespace RHI
         virtual bool waitForIdle() = 0;
         virtual void runGarbageCollection() = 0;
         virtual GraphicsAPI getGraphicsAPI() const = 0;
-        virtual IRenderPass* createRenderPass(const FramebufferDesc& framebufferDesc, const RenderPassCreateInfo& ci = RenderPassCreateInfo()) = 0;
-        virtual FramebufferHandle createFramebuffer(IRenderPass* renderPass, const FramebufferDesc& desc) = 0;
+        virtual RenderPassHandle createRenderPass(const FramebufferDesc& framebufferDesc, const RenderPassCreateInfo& ci = RenderPassCreateInfo()) = 0;
+        virtual FramebufferHandle createFramebuffer(const RenderPassHandle& renderPass, const FramebufferDesc& desc) = 0;
         virtual GraphicsPipelineHandle createGraphicsPipeline(const GraphicsPipelineDesc& desc, IFramebuffer* framebuffer) = 0;
         virtual ComputePipelineHandle createComputePipeline(const ComputePipelineDesc& desc) = 0;
         virtual void initPipelineCache(const std::vector<uint8_t>& initialData = {}) = 0;
         virtual std::vector<uint8_t> getPipelineCacheData() const = 0;
         virtual ShaderHandle createShaderModule(const char* fileName, const std::vector<unsigned int>& SPIRV) = 0;
-        virtual BindingLayoutHandle createDescriptorSetLayout(const DescriptorSetInfo& dsInfo) = 0;
-        virtual BindingSetHandle createDescriptorSet(const DescriptorSetInfo& dsInfo, uint32_t dSetCount, IBindingLayout* bindingLayout) = 0;
-        virtual void updateDescriptorSet(IBindingSet *ds, const DescriptorSetInfo &dsInfo) = 0;
+        virtual BindingLayoutHandle createBindingLayout(const BindingLayoutDesc &desc) = 0;
+        virtual BindingLayoutHandle createBindlessLayout(const BindlessLayoutDesc &desc) = 0;
+        virtual BindingSetHandle createBindingSet(
+            const BindingSetDesc &desc, const BindingLayoutHandle &bindingLayout
+        ) = 0;
+        virtual bool updateBindingSet(IBindingSet *bindingSet, const BindingSetDesc &desc) = 0;
+        virtual DescriptorTableHandle createDescriptorTable(const BindingLayoutHandle &bindingLayout) = 0;
+        virtual void resizeDescriptorTable(IDescriptorTable *descriptorTable, uint32_t newSize) = 0;
+        virtual bool writeDescriptorTable(IDescriptorTable *descriptorTable, const BindingSetItem &item) = 0;
+        virtual bool writeDescriptorTable(
+            IDescriptorTable *descriptorTable, std::span<const BindingSetItem> items
+        ) = 0;
         virtual InputLayoutHandle createInputLayout(const VertexInputAttributeDesc* attributes, uint32_t attributeCount, const VertexInputBindingDesc* bindings, uint32_t bindingCount) = 0;
         virtual TextureHandle createImage(const TextureDesc& desc) = 0;
         virtual SamplerHandle createTextureSampler(const SamplerDesc& desc = SamplerDesc()) = 0;
@@ -1462,6 +1590,7 @@ namespace RHI
         virtual ~IDynamicRHI() = default;
 
         bool CreateDevice();
+        virtual bool Shutdown() noexcept = 0;
         virtual bool BeginFrame() = 0;
         virtual bool Present() = 0;
 

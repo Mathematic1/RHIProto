@@ -33,14 +33,15 @@ namespace RHI::Vulkan
         return true;
     }
 
-    FramebufferHandle Device::createFramebuffer(IRenderPass* renderPass, const FramebufferDesc& desc)
+    FramebufferHandle Device::createFramebuffer(const RenderPassHandle& renderPass, const FramebufferDesc& desc)
     {
         Framebuffer* fb = new Framebuffer(m_Context);
-        RenderPass* rp = dynamic_cast<RenderPass*>(renderPass);
+        RenderPass* rp = dynamic_cast<RenderPass*>(renderPass.get());
 
         fb->desc = desc;
 
         fb->renderPass = rp->handle;
+        fb->renderPassOwner = renderPass;
 
         uint32_t numLayers = 0u;
 
@@ -130,14 +131,11 @@ namespace RHI::Vulkan
 
     Framebuffer::~Framebuffer()
     {
-        if (renderPass) {
-            vkDestroyRenderPass(m_Context.device, renderPass, nullptr);
-            renderPass = nullptr;
-        }
-
         if (framebuffer) {
             vkDestroyFramebuffer(m_Context.device, framebuffer, nullptr);
             framebuffer = nullptr;
         }
+        renderPass = VK_NULL_HANDLE;
+        renderPassOwner.reset();
     }
 }

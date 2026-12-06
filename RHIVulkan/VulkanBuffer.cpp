@@ -35,9 +35,7 @@ namespace RHI::Vulkan
 
 	BufferHandle Device::createBuffer(const BufferDesc& desc)
     {
-        Buffer* buffer = new Buffer(m_Context);
-
-        buffer->desc = desc;
+		Buffer* buffer = new Buffer(m_Context, desc);
 
         VkBufferCreateInfo bufferInfo{};
         bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -76,7 +74,7 @@ namespace RHI::Vulkan
         if (familyCount < 2)
             return createBuffer(desc);
 
-        Buffer* buffer = new Buffer(m_Context);
+        Buffer* buffer = new Buffer(m_Context, desc);
 
         VkBufferCreateInfo bufferInfo{};
         bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -204,7 +202,8 @@ namespace RHI::Vulkan
 
     BufferHandle Device::addBuffer(const BufferDesc& desc, bool createMapping)
     {
-        Buffer *buffer = dynamic_cast<Buffer*>(createSharedBuffer(desc).get());
+        BufferHandle bufferHandle = createSharedBuffer(desc);
+        Buffer *buffer = dynamic_cast<Buffer*>(bufferHandle.get());
         if (!buffer)
         {
             printf("Cannot allocate buffer\n");
@@ -219,7 +218,7 @@ namespace RHI::Vulkan
         if (createMapping)
             vkMapMemory(m_Context.device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->ptr);
 
-        return BufferHandle(buffer);
+        return bufferHandle;
     }
 
     void CommandList::writeBuffer(IBuffer* srcBuffer, size_t size, const void* data)
@@ -238,6 +237,21 @@ namespace RHI::Vulkan
         m_CurrentCommandBuffer->referencedStagingBuffers.push_back(stagingBuffer);
 
         copyBuffer(stagingBuffer.get(), srcBuffer, size);
+    }
+
+    void CommandList::clearBufferUInt(IBuffer *buffer, uint32_t clearValue) {
+        Buffer *destination = dynamic_cast<Buffer *>(buffer);
+        assert(destination && destination->desc.usage.isTransferDst);
+        if (!destination || !destination->desc.usage.isTransferDst) {
+            return;
+        }
+
+        endRenderPass();
+        requireBufferState(buffer, ResourceStates::CopyDestination);
+        m_BindingStatesDirty = true;
+        commitBarriers();
+        m_CurrentCommandBuffer->trackResource(destination);
+        vkCmdFillBuffer(m_CurrentCommandBuffer->commandBuffer, destination->buffer, 0, VK_WHOLE_SIZE, clearValue);
     }
 
     Buffer::~Buffer()

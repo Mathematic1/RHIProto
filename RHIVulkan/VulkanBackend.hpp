@@ -191,7 +191,7 @@ namespace RHI::Vulkan
 		VkCommandBuffer commandBuffer = VkCommandBuffer();
 		VkCommandPool commandPool = VkCommandPool();
 
-		std::vector<IResource*> referencedResources; // to keep them alive
+		std::vector<ResourceHandle> referencedResources; // to keep them alive
 		std::vector<BufferHandle> referencedStagingBuffers; // to allow synchronous mapBuffer
 
 		uint64_t recordingID = 0;
@@ -200,6 +200,17 @@ namespace RHI::Vulkan
 		explicit TrackedCommandBuffer(const VulkanContext& context)
 			: m_Context(context)
 		{
+		}
+
+		void trackResource(IResource *resource)
+		{
+			if (resource)
+			{
+				if (ResourceHandle handle = resource->weak_from_this().lock())
+				{
+					referencedResources.push_back(std::move(handle));
+				}
+			}
 		}
 
 		~TrackedCommandBuffer();
@@ -309,6 +320,7 @@ namespace RHI::Vulkan
 		RHI::DeviceHandle getDevice() const override;
 		const VulkanInstance& getVulkanInstance() const;
 		const NativeContext& getNativeContext() const;
+		bool Shutdown() noexcept override;
 		bool BeginFrame() override;
 		bool Present() override;
 
@@ -330,27 +342,27 @@ namespace RHI::Vulkan
 
 	private:
 		void createInstance();
-		void destroyDevice();
-		void destroyVulkanInstance();
+		bool destroyDevice() noexcept;
+		void destroyVulkanInstance() noexcept;
 		bool createSwapChain();
-		void destroySwapChain();
+		void destroySwapChain() noexcept;
 		size_t createSwapchainImages();
 		void createDepthSwapchainImage();
 
 	private:
 		VulkanInstance m_VulkanInstance;
 
-		VkPhysicalDevice m_VulkanPhysicalDevice;
+		VkPhysicalDevice m_VulkanPhysicalDevice = VK_NULL_HANDLE;
 		uint32_t m_GraphicsQueueFamily = -1;
 		uint32_t m_ComputeQueueFamily = -1;
 		uint32_t m_TransferQueueFamily = -1;
 		uint32_t m_PresentQueueFamily = -1;
 
-		VkDevice m_VulkanDevice;
-		VkQueue m_GraphicsQueue;
-		VkQueue m_ComputeQueue;
-		VkQueue m_TransferQueue;
-		VkQueue m_PresentQueue;
+		VkDevice m_VulkanDevice = VK_NULL_HANDLE;
+		VkQueue m_GraphicsQueue = VK_NULL_HANDLE;
+		VkQueue m_ComputeQueue = VK_NULL_HANDLE;
+		VkQueue m_TransferQueue = VK_NULL_HANDLE;
+		VkQueue m_PresentQueue = VK_NULL_HANDLE;
 
 		std::vector<VkImage> m_SwapchainImages;
 		std::vector<VkImageView> m_SwapchainImageViews;
@@ -363,10 +375,10 @@ namespace RHI::Vulkan
 		uint32_t m_AcquireSemaphoreIndex = 0;
 		uint32_t m_PresentSemaphoreIndex = 0;
 
-		VkSurfaceKHR m_WindowSurface;
+		VkSurfaceKHR m_WindowSurface = VK_NULL_HANDLE;
 
-		VkSurfaceFormatKHR m_SwapChainFormat;
-		VkSwapchainKHR m_SwapChain = VkSwapchainKHR();
+		VkSurfaceFormatKHR m_SwapChainFormat{};
+		VkSwapchainKHR m_SwapChain = VK_NULL_HANDLE;
 
 		VulkanContextExtensions m_VulkanExtensions;
 		VulkanContextFeatures m_VulkanFeatures;
@@ -374,6 +386,7 @@ namespace RHI::Vulkan
 		NativeContext m_NativeContext;
 
 		Vulkan::DeviceHandle m_Device;
+		bool m_ShutdownComplete = false;
 	};
 
 	struct SwapchainSupportDetails final
@@ -407,11 +420,11 @@ namespace RHI::Vulkan
 		const VulkanContext &m_Context;
 	};
 
-	class Buffer : public IBuffer, public MemoryResource
+	class Buffer : public IBuffer, public MemoryResource, public BufferStateInfo
 	{
 	public:
-		Buffer(const VulkanContext& context)
-			: m_Context(context)
+		Buffer(const VulkanContext& context, const BufferDesc &description)
+			: BufferStateInfo(description), desc(description), m_Context(context)
 		{}
 		virtual ~Buffer() override;
 
@@ -567,7 +580,7 @@ namespace RHI::Vulkan
 
 	inline BufferAttachment storageBufferAttachment(Buffer* buffer, uint32_t offset, uint32_t size, ShaderStageFlagBits shaderStageFlags)
 	{
-		return makeBufferAttachment(buffer, offset, size, DescriptorType::STORAGE_BUFFER, shaderStageFlags);
+		return makeBufferAttachment(buffer, offset, size, DescriptorType::STORAGE_BUFFER_SRV, shaderStageFlags);
 	}
 
 	bool checkSuccess(VkResult result);
@@ -709,15 +722,19 @@ namespace RHI::Vulkan
 	class RenderPass : public IRenderPass
 	{
 	public:
-		RenderPass() = default;
-		explicit RenderPass(const RenderPassCreateInfo& ci = RenderPassCreateInfo()) {};
+		explicit RenderPass(const VulkanContext& context, const RenderPassCreateInfo& ci = RenderPassCreateInfo())
+			: m_Context(context), info(ci)
+		{}
 
-		virtual ~RenderPass() override {}
+		virtual ~RenderPass() override;
 
 		RenderPassCreateInfo info;
 		VkRenderPass handle = VK_NULL_HANDLE;
 
 		bool isMultiview() const { return info.viewMask != 0; }
+
+	private:
+		const VulkanContext& m_Context;
 	};
 
 	class Framebuffer : public IFramebuffer
@@ -734,6 +751,7 @@ namespace RHI::Vulkan
 		FramebufferDesc desc;
 		VkRenderPass renderPass = VkRenderPass();
 		VkFramebuffer framebuffer = VkFramebuffer();
+		RenderPassHandle renderPassOwner;
 	private:
 		const VulkanContext& m_Context;
 	};
@@ -757,12 +775,18 @@ namespace RHI::Vulkan
 	class BindingLayout : public IBindingLayout
 	{
 	public:
-		VkDescriptorSetLayout descriptorSetLayout;
+		VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
+		BindingLayoutDesc desc{};
+		BindlessLayoutDesc bindlessDesc{};
+		bool isBindless = false;
 
 		explicit BindingLayout(const VulkanContext &context)
 		: m_Context(context)
 		{}
 		~BindingLayout() override;
+
+		const BindingLayoutDesc *getDesc() const override { return isBindless ? nullptr : &desc; }
+		const BindlessLayoutDesc *getBindlessDesc() const override { return isBindless ? &bindlessDesc : nullptr; }
 
 	private:
 		const VulkanContext &m_Context;
@@ -771,19 +795,40 @@ namespace RHI::Vulkan
 	class BindingSet : public IBindingSet
 	{
 	public:
-		VkDescriptorPool descriptorPool;
-		VkDescriptorSet descriptorSet;
-                DescriptorSetInfo desc;
-
-	        std::vector<uint16_t> texturesWithoutPermanentState;
+		VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+		VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+		BindingSetDesc desc{};
+		BindingLayoutHandle layout;
+		std::vector<ResourceHandle> resources;
 
 		BindingSet(const VulkanContext& context);
 		virtual ~BindingSet();
 
-                virtual const DescriptorSetInfo &getDesc() const override { return desc; }
+		const BindingSetDesc *getDesc() const override { return &desc; }
+		IBindingLayout *getLayout() const override { return layout.get(); }
 
 	private:
 		const VulkanContext& m_Context;
+	};
+
+	class DescriptorTable : public IDescriptorTable
+	{
+	public:
+		VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+		VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+		BindingLayoutHandle layout;
+		uint32_t capacity = 0;
+
+		explicit DescriptorTable(const VulkanContext &context)
+			: m_Context(context) {}
+		~DescriptorTable() override;
+
+		const BindingSetDesc *getDesc() const override { return nullptr; }
+		IBindingLayout *getLayout() const override { return layout.get(); }
+		uint32_t getCapacity() const override { return capacity; }
+
+	private:
+		const VulkanContext &m_Context;
 	};
 
 	class GraphicsPipeline : public IGraphicsPipeline
@@ -921,12 +966,12 @@ namespace RHI::Vulkan
 		bool createColorAndDepthRenderPass(VkRenderPass* renderPass, const RenderPassCreateInfo& ci, const FramebufferDesc& framebufferDesc);
 		bool createDepthOnlyRenderPass(VkRenderPass* renderPass, const RenderPassCreateInfo& ci);
 
-		IRenderPass* addFullScreenPass(const RenderPassCreateInfo ci = RenderPassCreateInfo());
+		RenderPassHandle addFullScreenPass(const RenderPassCreateInfo ci = RenderPassCreateInfo());
 
-		IRenderPass* createRenderPass(const FramebufferDesc& framebufferDesc, const RenderPassCreateInfo& ci = {
+		RenderPassHandle createRenderPass(const FramebufferDesc& framebufferDesc, const RenderPassCreateInfo& ci = {
 			true, true, true, eRenderPassBit_Offscreen | eRenderPassBit_First }) override;
 
-		IRenderPass* addDepthRenderPass(const RenderPassCreateInfo ci = {
+		RenderPassHandle addDepthRenderPass(const RenderPassCreateInfo ci = {
 			false, true, true, eRenderPassBit_Offscreen | eRenderPassBit_First });
 
 		bool createPipelineLayout(
@@ -939,22 +984,31 @@ namespace RHI::Vulkan
 
 		VkPipeline addPipeline(const GraphicsPipelineDesc& desc, IFramebuffer* framebuffer);
 
-		/* Calculate the descriptor pool size from the list of buffers and textures */
-		VkDescriptorPool createDescriptorPool(const DescriptorSetInfo& dsInfo, uint32_t dSetCount = 1);
+		VkDescriptorPool createDescriptorPool(const BindingLayoutDesc &desc, uint32_t setCount = 1);
+		VkDescriptorPool createDescriptorPool(const BindlessLayoutDesc &desc, uint32_t setCount = 1);
 
-		virtual BindingLayoutHandle createDescriptorSetLayout(const DescriptorSetInfo& dsInfo);
-
-		virtual BindingSetHandle createDescriptorSet(const DescriptorSetInfo& dsInfo, uint32_t dSetCount, IBindingLayout* bindingLayout) override;
+		virtual BindingLayoutHandle createBindingLayout(const BindingLayoutDesc &desc) override;
+		virtual BindingLayoutHandle createBindlessLayout(const BindlessLayoutDesc &desc) override;
+		virtual BindingSetHandle createBindingSet(
+			const BindingSetDesc &desc, const BindingLayoutHandle &bindingLayout
+		) override;
+		virtual bool updateBindingSet(IBindingSet *bindingSet, const BindingSetDesc &desc) override;
+		virtual DescriptorTableHandle createDescriptorTable(const BindingLayoutHandle &bindingLayout) override;
+		virtual void resizeDescriptorTable(IDescriptorTable *descriptorTable, uint32_t newSize) override;
+		virtual bool writeDescriptorTable(
+			IDescriptorTable *descriptorTable, const BindingSetItem &item
+		) override;
+		virtual bool writeDescriptorTable(
+			IDescriptorTable *descriptorTable, std::span<const BindingSetItem> items
+		) override;
 
 		virtual InputLayoutHandle createInputLayout(
 			const VertexInputAttributeDesc* attributes, uint32_t attributeCount,
 			const VertexInputBindingDesc* bindings, uint32_t bindingCount) override;
 
-		virtual void updateDescriptorSet(IBindingSet* ds, const DescriptorSetInfo& dsInfo) override;
-
 		bool createColorAndDepthFramebuffers(VkRenderPass renderPass, VkImageView depthImageView, std::vector<VkFramebuffer>& swapchainFramebuffers);
 
-		virtual FramebufferHandle createFramebuffer(IRenderPass* renderPass, const FramebufferDesc& desc) override;
+		virtual FramebufferHandle createFramebuffer(const RenderPassHandle& renderPass, const FramebufferDesc& desc) override;
 
 		std::vector<VkFramebuffer> addFramebuffers(VkRenderPass renderPass, VkImageView depthView = VK_NULL_HANDLE);
 
@@ -1005,6 +1059,7 @@ namespace RHI::Vulkan
 
 		virtual void copyBuffer(IBuffer* srcBuffer, IBuffer* dstBuffer, size_t size) override;
 		virtual void writeBuffer(IBuffer* srcBuffer, size_t size, const void* data) override;
+		void clearBufferUInt(IBuffer *buffer, uint32_t clearValue) override;
 		virtual void transitionBufferLayout(IBuffer* texture, ImageLayout oldLayout, ImageLayout newLayout) override;
 		void transitionBufferLayoutCmd(VkBuffer buffer, VkFormat format, VkAccessFlags oldAccess, VkAccessFlags newAccess, uint32_t offset = 0, uint32_t size = 0);
 
@@ -1052,11 +1107,19 @@ namespace RHI::Vulkan
 	        void dispatch(uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1) override;
 
 		void bindBindingSets(VkPipelineBindPoint bindPoint, VkPipelineLayout pipelineLayout, const BindingSetVector& bindings);
+		bool validateBindingSets(
+			const BindingSetVector &bindingSets, const std::vector<BindingLayoutHandle> &bindingLayouts
+		) const;
 		void setPushConstants(const void* data, size_t byteSize) override;
 
                 void beginTrackingTextureState(ITexture *texture, TextureSubresource subresource, ResourceStates states) override;
 	        void setTextureState(ITexture *texture, TextureSubresource subresource, ResourceStates states) override;
 	        void setPermanentTextureState(ITexture *texture, ResourceStates states) override;
+                void setEnableUavBarriersForTexture(ITexture *texture, bool enableBarriers) override;
+                void beginTrackingBufferState(IBuffer *buffer, ResourceStates states) override;
+                void setBufferState(IBuffer *buffer, ResourceStates states) override;
+                void setPermanentBufferState(IBuffer *buffer, ResourceStates states) override;
+                void setEnableUavBarriersForBuffer(IBuffer *buffer, bool enableBarriers) override;
                 void setTextureStatesForFramebuffer(IFramebuffer *framebuffer);
                 void setResourceStatesForBindingSet(IBindingSet *bindingSet);
                 void commitBarriers() override;
@@ -1081,8 +1144,10 @@ namespace RHI::Vulkan
 
 		GraphicsState m_CurrentGraphicsState{};
 	        ComputeState m_CurrentComputeState{};
+	        bool m_BindingStatesDirty = false;
 
 	        void requireTextureState(ITexture *texture, const TextureSubresource &subresource, ResourceStates requiredState);
+                void requireBufferState(IBuffer *buffer, ResourceStates requiredState);
                 void trackResourcesAndBarriers(const GraphicsState &state);
 	};
 }

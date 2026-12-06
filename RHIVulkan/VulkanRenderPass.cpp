@@ -4,16 +4,16 @@
 
 namespace RHI::Vulkan
 {
-    IRenderPass* Device::addFullScreenPass(const RenderPassCreateInfo ci)
+    RenderPassHandle Device::addFullScreenPass(const RenderPassCreateInfo ci)
     {
-        RenderPass* result = new RenderPass(ci);
+        auto result = std::make_shared<RenderPass>(m_Context, ci);
         //m_Resources.allRenderPasses.push_back(result->handle);
         return result;
     }
 
-    IRenderPass* Device::createRenderPass(const FramebufferDesc& framebufferDesc, const RenderPassCreateInfo& ci)
+    RenderPassHandle Device::createRenderPass(const FramebufferDesc& framebufferDesc, const RenderPassCreateInfo& ci)
     {
-        RenderPass* rp = new RenderPass(ci);
+        auto rp = std::make_shared<RenderPass>(m_Context, ci);
 
         VkRenderPass renderPass;
 
@@ -36,9 +36,9 @@ namespace RHI::Vulkan
         return rp;
     }
 
-    IRenderPass* Device::addDepthRenderPass(const RenderPassCreateInfo ci)
+    RenderPassHandle Device::addDepthRenderPass(const RenderPassCreateInfo ci)
     {
-        RenderPass* rp = new RenderPass(ci);
+        auto rp = std::make_shared<RenderPass>(m_Context, ci);
         VkRenderPass renderPass;
 
         if (!createDepthOnlyRenderPass(&renderPass, ci))
@@ -51,6 +51,14 @@ namespace RHI::Vulkan
         rp->info = ci;
         rp->handle = renderPass;
         return rp;
+    }
+
+    RenderPass::~RenderPass()
+    {
+        if (handle) {
+            vkDestroyRenderPass(m_Context.device, handle, nullptr);
+            handle = VK_NULL_HANDLE;
+        }
     }
 
     bool Device::createColorAndDepthRenderPass(VkRenderPass* renderPass, const RenderPassCreateInfo& ci, const FramebufferDesc& framebufferDesc)

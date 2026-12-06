@@ -82,10 +82,24 @@ namespace
 
     VulkanDynamicRHI::~VulkanDynamicRHI()
     {
-        m_SwapChainFramebuffers.clear();
+        if (!Shutdown()) {
+            printf("VulkanDynamicRHI shutdown deferred: the RHI device still has external owners\n");
+        }
+    }
 
-        destroyDevice();
+    bool VulkanDynamicRHI::Shutdown() noexcept
+    {
+        if (m_ShutdownComplete) {
+            return true;
+        }
+
+        if (!destroyDevice()) {
+            return false;
+        }
+
         destroyVulkanInstance();
+        m_ShutdownComplete = true;
+        return true;
     }
 
     bool IsExtensionAvailable(const std::vector<VkExtensionProperties> &properties, const char *extension) noexcept
@@ -440,22 +454,38 @@ namespace
         return GraphicsAPI::VULKAN;
     }
 
-    void VulkanDynamicRHI::destroySwapChain()
+    void VulkanDynamicRHI::destroySwapChain() noexcept
     {
         if (m_VulkanDevice)
         {
             vkDeviceWaitIdle(m_VulkanDevice);
         }
 
+        m_SwapChainFramebuffers.clear();
+        m_DepthSwapChainTexture.reset();
+        m_SwapchainTextures.clear();
+
+        if (m_VulkanDevice)
+        {
+            for (VkImageView &imageView : m_SwapchainImageViews)
+            {
+                if (imageView)
+                {
+                    vkDestroyImageView(m_VulkanDevice, imageView, nullptr);
+                    imageView = VK_NULL_HANDLE;
+                }
+            }
+        }
+
         if(m_SwapChain)
         {
             vkDestroySwapchainKHR(m_VulkanDevice, m_SwapChain, nullptr);
-            m_SwapChain = nullptr;
+            m_SwapChain = VK_NULL_HANDLE;
         }
 
-        m_SwapchainTextures.clear();
         m_SwapchainImageViews.clear();
         m_SwapchainImages.clear();
+        m_SwapChainIndex = uint32_t(-1);
     }
 
     uint32_t VulkanDynamicRHI::GetBackBufferCount()
@@ -741,39 +771,60 @@ namespace
         volkLoadInstance(m_VulkanInstance.instance);
     }
 
-    void VulkanDynamicRHI::destroyDevice()
+    bool VulkanDynamicRHI::destroyDevice() noexcept
     {
         destroySwapChain();
-        m_DepthSwapChainTexture = nullptr;
-
-        //vkDestroyCommandPool(m_VulkanDevice, m_C, nullptr);
 
         for(VkSemaphore& semaphore : m_PresentSemaphores)
         {
             if(semaphore)
             {
                 vkDestroySemaphore(m_VulkanDevice, semaphore, nullptr);
-                semaphore = nullptr;
+                semaphore = VK_NULL_HANDLE;
             }
         }
+        m_PresentSemaphores.clear();
 
         for (VkSemaphore& semaphore : m_AcquireSemaphores)
         {
             if (semaphore)
             {
                 vkDestroySemaphore(m_VulkanDevice, semaphore, nullptr);
-                semaphore = nullptr;
+                semaphore = VK_NULL_HANDLE;
             }
         }
+        m_AcquireSemaphores.clear();
+        m_AcquireSemaphoreIndex = 0;
+        m_PresentSemaphoreIndex = 0;
 
-        /*if (m_DeviceParams.useComputeQueue)
+        const long deviceOwnerCount = m_Device.use_count();
+        if (deviceOwnerCount > 1)
         {
-            vkDestroyCommandPool(m_VulkanDevice, m_Resources.computeCommandPool, nullptr);
-        }*/
+            printf(
+                "Cannot destroy Vulkan device: %ld external RHI device owner(s) remain\n",
+                deviceOwnerCount - 1
+            );
+            return false;
+        }
 
-        m_Device = nullptr;
+        m_Device.reset();
 
-        vkDestroyDevice(m_VulkanDevice, nullptr);
+        if (m_VulkanDevice)
+        {
+            vkDestroyDevice(m_VulkanDevice, nullptr);
+            m_VulkanDevice = VK_NULL_HANDLE;
+        }
+
+        m_GraphicsQueue = VK_NULL_HANDLE;
+        m_ComputeQueue = VK_NULL_HANDLE;
+        m_TransferQueue = VK_NULL_HANDLE;
+        m_PresentQueue = VK_NULL_HANDLE;
+        m_NativeContext.device = VK_NULL_HANDLE;
+        m_NativeContext.graphicsQueue = VK_NULL_HANDLE;
+        m_NativeContext.computeQueue = VK_NULL_HANDLE;
+        m_NativeContext.transferQueue = VK_NULL_HANDLE;
+
+        return true;
     }
 
     const VulkanInstance& VulkanDynamicRHI::getVulkanInstance() const
@@ -786,9 +837,17 @@ namespace
         return m_NativeContext;
     }
 
-    void VulkanDynamicRHI::destroyVulkanInstance()
+    void VulkanDynamicRHI::destroyVulkanInstance() noexcept
     {
-        vkDestroySurfaceKHR(m_VulkanInstance.instance, m_VulkanInstance.surface, nullptr);
+        if (!m_VulkanInstance.instance) {
+            return;
+        }
+
+        if (m_VulkanInstance.surface)
+        {
+            vkDestroySurfaceKHR(m_VulkanInstance.instance, m_VulkanInstance.surface, nullptr);
+            m_VulkanInstance.surface = VK_NULL_HANDLE;
+        }
 
         if (m_VulkanInstance.reportCallback)
         {
@@ -805,6 +864,10 @@ namespace
             vkDestroyInstance(m_VulkanInstance.instance, nullptr);
             m_VulkanInstance.instance = VK_NULL_HANDLE;
         }
+
+        m_VulkanPhysicalDevice = VK_NULL_HANDLE;
+        m_NativeContext.instance = VK_NULL_HANDLE;
+        m_NativeContext.physicalDevice = VK_NULL_HANDLE;
     }
 
     bool VulkanDynamicRHI::BeginFrame()

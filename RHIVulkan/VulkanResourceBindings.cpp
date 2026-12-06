@@ -1,358 +1,533 @@
 #include <VulkanBackend.hpp>
+#include <algorithm>
+#include <map>
+#include <unordered_set>
 
-namespace RHI::Vulkan
-{
-    InputLayoutHandle Device::createInputLayout(
-        const VertexInputAttributeDesc* attributes, uint32_t attributeCount,
-        const VertexInputBindingDesc* bindings, uint32_t bindingCount)
-    {
-        InputLayout* inputLayout = new InputLayout();
-        inputLayout->inputAttributeDesc.reserve(attributeCount);
-        for(uint32_t i = 0; i < attributeCount; ++i)
-        {
-            inputLayout->inputAttributeDesc.push_back(attributes[i]);
+namespace RHI::Vulkan {
+
+namespace {
+
+bool IsSupportedDescriptorType(const DescriptorType type) {
+    switch (type) {
+    case DescriptorType::SAMPLER:
+    case DescriptorType::COMBINED_IMAGE_SAMPLER:
+    case DescriptorType::SAMPLED_IMAGE:
+    case DescriptorType::STORAGE_IMAGE:
+    case DescriptorType::UNIFORM_BUFFER:
+    case DescriptorType::STORAGE_BUFFER_SRV:
+    case DescriptorType::STORAGE_BUFFER_UAV:
+    case DescriptorType::INPUT_ATTACHMENT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+template <typename LayoutDesc>
+bool ValidateLayout(const LayoutDesc &desc) {
+    std::unordered_set<uint32_t> slots;
+    for (const BindingLayoutItem &item : desc.bindings) {
+        if (!IsSupportedDescriptorType(item.type) || item.count == 0 || !slots.insert(item.slot).second) {
+            return false;
         }
+    }
+    return true;
+}
 
-        inputLayout->inputBindingDesc.reserve(bindingCount);
-        for (uint32_t i = 0; i < bindingCount; ++i)
-        {
-            inputLayout->inputBindingDesc.push_back(bindings[i]);
-        }
+template <typename LayoutDesc>
+const BindingLayoutItem *FindLayoutItem(const LayoutDesc &desc, const uint32_t slot) {
+    const auto it = std::find_if(desc.bindings.begin(), desc.bindings.end(), [slot](const BindingLayoutItem &item) {
+        return item.slot == slot;
+    });
+    return it == desc.bindings.end() ? nullptr : &*it;
+}
 
-        return InputLayoutHandle(inputLayout);
+template <typename LayoutDesc>
+bool HaveCompatibleBindings(const LayoutDesc &left, const LayoutDesc &right) {
+    if (left.registerSpace != right.registerSpace || left.bindings.size() != right.bindings.size()) {
+        return false;
     }
 
-    VkDescriptorPool Device::createDescriptorPool(const DescriptorSetInfo& dsInfo, uint32_t dSetCount)
-    {
-        uint32_t uniformBufferCount = 0;
-        uint32_t storageBufferCount = 0;
-        uint32_t combinedImageSamplerCount = 0;
-        uint32_t storageImageCount = 0;
-
-        for (const auto& b : dsInfo.buffers)
-        {
-            if (b.dInfo.type == DescriptorType::UNIFORM_BUFFER)
-                uniformBufferCount++;
-            if (b.dInfo.type == DescriptorType::STORAGE_BUFFER)
-                storageBufferCount++;
+    for (const BindingLayoutItem &leftItem : left.bindings) {
+        const BindingLayoutItem *rightItem = FindLayoutItem(right, leftItem.slot);
+        if (!rightItem || *rightItem != leftItem) {
+            return false;
         }
+    }
+    return true;
+}
 
-        for (const auto& t : dsInfo.textures)
-        {
-            if (t.dInfo.type == DescriptorType::STORAGE_IMAGE)
-                storageImageCount++;
-            else
-                combinedImageSamplerCount++;
-        }
-
-        for (const auto& ta : dsInfo.textureArrays)
-            combinedImageSamplerCount += static_cast<uint32_t>(ta.textures.size());
-
-        for (const auto& ba : dsInfo.bufferArrays)
-        {
-            if (ba.dInfo.type == DescriptorType::STORAGE_BUFFER)
-                storageBufferCount += static_cast<uint32_t>(ba.buffers.size());
-            else if (ba.dInfo.type == DescriptorType::UNIFORM_BUFFER)
-                uniformBufferCount += static_cast<uint32_t>(ba.buffers.size());
-        }
-
-        std::vector<VkDescriptorPoolSize> poolSizes;
-
-        if (uniformBufferCount)
-            poolSizes.push_back(VkDescriptorPoolSize{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, dSetCount * uniformBufferCount });
-
-        if (storageBufferCount)
-            poolSizes.push_back(VkDescriptorPoolSize{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, dSetCount * storageBufferCount });
-
-        if (combinedImageSamplerCount)
-            poolSizes.push_back(VkDescriptorPoolSize{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, dSetCount * combinedImageSamplerCount });
-
-        if (storageImageCount)
-            poolSizes.push_back(VkDescriptorPoolSize{ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, dSetCount * storageImageCount });
-
-        VkDescriptorPoolCreateInfo poolInfo{};
-        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        poolInfo.pNext = nullptr;
-        poolInfo.flags = 0;
-        poolInfo.maxSets = static_cast<uint32_t>(dSetCount);
-        poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-        poolInfo.pPoolSizes = poolSizes.empty() ? nullptr : poolSizes.data();
-
-        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-
-        if (vkCreateDescriptorPool(m_Context.device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS)
-        {
-            printf("Cannot allocate descriptor pool\n");
-            exit(EXIT_FAILURE);
-        }
-
-        //m_Resources.allDPools.push_back(descriptorPool);
-        return descriptorPool;
+bool AreBindingLayoutsCompatible(const IBindingLayout &left, const IBindingLayout &right) {
+    if (const BindingLayoutDesc *leftDesc = left.getDesc()) {
+        const BindingLayoutDesc *rightDesc = right.getDesc();
+        return rightDesc && HaveCompatibleBindings(*leftDesc, *rightDesc);
     }
 
+    const BindlessLayoutDesc *leftDesc = left.getBindlessDesc();
+    const BindlessLayoutDesc *rightDesc = right.getBindlessDesc();
+    return leftDesc && rightDesc && leftDesc->mutableBindingSlot == rightDesc->mutableBindingSlot &&
+           HaveCompatibleBindings(*leftDesc, *rightDesc);
+}
 
-    BindingLayoutHandle Device::createDescriptorSetLayout(const DescriptorSetInfo& dsInfo)
-    {
-        BindingLayout* bindingLayout = new BindingLayout(m_Context);
-
-        VkDescriptorSetLayout descriptorSetLayout;
-
-        uint32_t bindingIdx = 0;
-
-        std::vector<VkDescriptorSetLayoutBinding> bindings;
-
-        for (const auto& b : dsInfo.buffers)
-        {
-            bindings.push_back(descriptorSetLayoutBinding(bindingIdx++, convertDescriptorType(b.dInfo.type), pickShaderStage(b.dInfo.shaderStageFlags)));
-        }
-
-        for (const auto& i : dsInfo.textures)
-        {
-            bindings.push_back(descriptorSetLayoutBinding(bindingIdx++, convertDescriptorType(i.dInfo.type) /*VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER*/, pickShaderStage(i.dInfo.shaderStageFlags)));
-        }
-
-        for (const auto& t : dsInfo.textureArrays)
-        {
-            bindings.push_back(descriptorSetLayoutBinding(bindingIdx++, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pickShaderStage(t.dInfo.shaderStageFlags), static_cast<uint32_t>(t.textures.size())));
-        }
-
-        for (const auto& ba : dsInfo.bufferArrays)
-        {
-            bindings.push_back(descriptorSetLayoutBinding(bindingIdx++, convertDescriptorType(ba.dInfo.type), pickShaderStage(ba.dInfo.shaderStageFlags), static_cast<uint32_t>(ba.buffers.size())));
-        }
-
-        //std::vector<VkDescriptorBindingFlags> descriptorBindingFlags(bindings.size(), 0);
-        //descriptorBindingFlags.back() =
-        //    VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
-        ///*std::vector<VkDescriptorBindingFlags> descriptorBindingFlags = {
-        //    VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};*/
-        //const VkDescriptorSetLayoutBindingFlagsCreateInfoEXT setLayoutBindingFlags = {
-        //    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO_EXT,
-        //    .bindingCount = static_cast<uint32_t>(descriptorBindingFlags.size()/*bindings.size()*/),
-        //    .pBindingFlags = descriptorBindingFlags.data() };
-
-
-        VkDescriptorSetLayoutCreateInfo layoutInfo{};
-        layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        layoutInfo.pNext = nullptr; //dsInfo.textureArrays.empty() ? nullptr : &setLayoutBindingFlags;
-        layoutInfo.flags = 0;
-        layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
-        layoutInfo.pBindings = bindings.empty() ? nullptr : bindings.data();
-
-        if (vkCreateDescriptorSetLayout(m_Context.device, &layoutInfo, nullptr, &descriptorSetLayout) != VK_SUCCESS)
-        {
-            printf("Failed to create descriptor set layout\n");
-            exit(EXIT_FAILURE);
-        }
-
-        //m_Resources.allDSLayouts.push_back(descriptorSetLayout);
-        bindingLayout->descriptorSetLayout = descriptorSetLayout;
-
-        return BindingLayoutHandle(bindingLayout);
+template <typename LayoutDesc>
+VkDescriptorPool CreateDescriptorPool(
+    const VulkanContext &context, const LayoutDesc &desc, const uint32_t setCount
+) {
+    std::map<VkDescriptorType, uint32_t> counts;
+    for (const BindingLayoutItem &item : desc.bindings) {
+        counts[convertDescriptorType(item.type)] += item.count * setCount;
     }
 
-    BindingSetHandle Device::createDescriptorSet(const DescriptorSetInfo& dsInfo, uint32_t dSetCount, IBindingLayout* bindingLayout)
-    {
-        BindingSet* bindingSet = new BindingSet(m_Context);
-        bindingSet->descriptorPool = createDescriptorPool(dsInfo);
-
-        BindingLayout* dsLayout = dynamic_cast<BindingLayout*>(bindingLayout);
-
-        VkDescriptorSetAllocateInfo allocInfo{};
-        allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        allocInfo.pNext = nullptr;
-        allocInfo.descriptorPool = bindingSet->descriptorPool;
-        allocInfo.descriptorSetCount = dSetCount;
-        allocInfo.pSetLayouts = &dsLayout->descriptorSetLayout;
-
-        if (vkAllocateDescriptorSets(m_Context.device, &allocInfo, &bindingSet->descriptorSet) != VK_SUCCESS)
-        {
-            printf("Cannot allocate descriptor set\n");
-            exit(EXIT_FAILURE);
-        }
-
-        updateDescriptorSet(bindingSet, dsInfo);
-
-        return BindingSetHandle(bindingSet);
+    std::vector<VkDescriptorPoolSize> poolSizes;
+    poolSizes.reserve(counts.size());
+    for (const auto &[type, count] : counts) {
+        poolSizes.push_back(VkDescriptorPoolSize{ type, count });
     }
 
-    /*
-        This routine counts all textures in all texture arrays (if any of them are present),
-        creates a list of DescriptorWrite operations with required buffer/image info structures
-        and calls the vkUpdateDescriptorSets()
-    */
-    void Device::updateDescriptorSet(IBindingSet* ds, const DescriptorSetInfo& dsInfo)
-    {
-        BindingSet *bindingSet = dynamic_cast<BindingSet *>(ds);
-        bindingSet->desc = dsInfo;
-        bindingSet->texturesWithoutPermanentState.clear();
+    const VkDescriptorPoolCreateInfo poolInfo{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .maxSets = setCount,
+        .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
+        .pPoolSizes = poolSizes.empty() ? nullptr : poolSizes.data(),
+    };
 
-        uint32_t bindingIdx = 0;
-        std::vector<VkWriteDescriptorSet> descriptorWrites;
+    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+    if (vkCreateDescriptorPool(context.device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return descriptorPool;
+}
 
-        std::vector<VkDescriptorBufferInfo> bufferDescriptors(dsInfo.buffers.size());
-        std::vector<VkDescriptorImageInfo> imageDescriptors(dsInfo.textures.size());
-        std::vector<VkDescriptorImageInfo> imageArrayDescriptors;
+template <typename LayoutDesc>
+VkDescriptorSetLayout CreateDescriptorSetLayout(const VulkanContext &context, const LayoutDesc &desc) {
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    bindings.reserve(desc.bindings.size());
+    for (const BindingLayoutItem &item : desc.bindings) {
+        bindings.push_back(descriptorSetLayoutBinding(
+            item.slot, convertDescriptorType(item.type), pickShaderStage(item.visibility), item.count
+        ));
+    }
 
-        for (size_t i = 0; i < dsInfo.buffers.size(); i++)
-        {
-            BufferAttachment b = dsInfo.buffers[i];
+    const VkDescriptorSetLayoutCreateInfo layoutInfo{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .bindingCount = static_cast<uint32_t>(bindings.size()),
+        .pBindings = bindings.empty() ? nullptr : bindings.data(),
+    };
 
-            Buffer* buffer = dynamic_cast<Buffer*>(b.buffer);
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    if (vkCreateDescriptorSetLayout(context.device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return layout;
+}
 
-            bufferDescriptors[i] = VkDescriptorBufferInfo{
-                buffer->buffer,
-                b.offset,
-                (b.size > 0) ? b.size : VK_WHOLE_SIZE
-            };
+VkDescriptorSet AllocateDescriptorSet(
+    const VulkanContext &context, const VkDescriptorPool pool, const VkDescriptorSetLayout layout
+) {
+    const VkDescriptorSetAllocateInfo allocInfo{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .pNext = nullptr,
+        .descriptorPool = pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout,
+    };
 
-            descriptorWrites.push_back(bufferWriteDescriptorSet(bindingSet->descriptorSet, &bufferDescriptors[i],
-                                                                bindingIdx++, convertDescriptorType(b.dInfo.type)));
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    if (vkAllocateDescriptorSets(context.device, &allocInfo, &descriptorSet) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return descriptorSet;
+}
+
+template <typename LayoutDesc>
+bool ValidateBindingItems(const LayoutDesc &layout, const std::span<const BindingSetItem> items) {
+    std::unordered_set<uint64_t> locations;
+    for (const BindingSetItem &item : items) {
+        const BindingLayoutItem *layoutItem = FindLayoutItem(layout, item.slot);
+        if (!layoutItem || layoutItem->type != item.type || item.arrayElement >= layoutItem->count) {
+            return false;
         }
-
-        for (size_t i = 0; i < dsInfo.textures.size(); i++)
-        {
-            Texture* tex = dynamic_cast<Texture*>(dsInfo.textures[i].texture);
-            Sampler* sampler = dynamic_cast<Sampler*>(dsInfo.textures[i].sampler);
-            TextureSubresource subresource = dsInfo.textures[i].dInfo.subresource.resolveTextureSubresource(tex->getDesc());
-            TextureView *subresourceView = tex->GetOrCreateSubresourceView(subresource);
-
-            const bool isStorageImage = dsInfo.textures[i].dInfo.type == DescriptorType::STORAGE_IMAGE;
-            const bool useGeneralLayout =
-                tex->currentLayout == VK_IMAGE_LAYOUT_GENERAL || tex->permanentState == ResourceStates::UnorderedAccess;
-            VkImageLayout layout =
-                (isStorageImage || useGeneralLayout) ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            VkSampler vkSampler = (sampler != nullptr) ? sampler->sampler : VK_NULL_HANDLE;
-
-            imageDescriptors[i] =
-                VkDescriptorImageInfo{ vkSampler,
-                                       subresourceView->imageView,
-                                       layout };
-
-            VkDescriptorType vkDescType = convertDescriptorType(dsInfo.textures[i].dInfo.type);
-            descriptorWrites.push_back(
-                imageWriteDescriptorSet(bindingSet->descriptorSet, &imageDescriptors[i], bindingIdx++, vkDescType));
-
-            if (!tex->permanentState) {
-                bindingSet->texturesWithoutPermanentState.emplace_back(static_cast<uint16_t>(i));
-            }else {
-                
-            }
+        const uint64_t location = (static_cast<uint64_t>(item.slot) << 32u) | item.arrayElement;
+        if (!locations.insert(location).second) {
+            return false;
         }
+    }
+    return true;
+}
 
-        uint32_t taOffset = 0;
-        std::vector<uint32_t> taOffsets(dsInfo.textureArrays.size());
-        for (size_t ta = 0; ta < dsInfo.textureArrays.size(); ta++)
-        {
-            taOffsets[ta] = taOffset;
+bool IsBufferDescriptor(const DescriptorType type) {
+    switch (type) {
+    case DescriptorType::UNIFORM_BUFFER:
+    case DescriptorType::STORAGE_BUFFER_SRV:
+    case DescriptorType::STORAGE_BUFFER_UAV:
+    case DescriptorType::UNIFORM_BUFFER_DYNAMIC:
+    case DescriptorType::STORAGE_BUFFER_DYNAMIC:
+        return true;
+    default:
+        return false;
+    }
+}
 
-            for (size_t j = 0; j < dsInfo.textureArrays[ta].textures.size(); j++)
-            {
-                Texture* tex = dynamic_cast<Texture*>(dsInfo.textureArrays[ta].textures[j]);
-                Sampler *sampler = dynamic_cast<Sampler *>(dsInfo.textureArrays[ta].sampler);
-                TextureSubresource subresource =
-                    dsInfo.textureArrays[ta].subresource.resolveTextureSubresource(tex->getDesc());
-                TextureView *subresourceView = tex->GetOrCreateSubresourceView(subresource);
+bool IsImageDescriptor(const DescriptorType type) {
+    switch (type) {
+    case DescriptorType::SAMPLER:
+    case DescriptorType::COMBINED_IMAGE_SAMPLER:
+    case DescriptorType::SAMPLED_IMAGE:
+    case DescriptorType::STORAGE_IMAGE:
+    case DescriptorType::INPUT_ATTACHMENT:
+        return true;
+    default:
+        return false;
+    }
+}
 
-                VkDescriptorImageInfo imageInfo = {
-                    sampler->sampler,
-                    subresourceView->imageView,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                };
+bool WriteBindings(
+    const VulkanContext &context, const VkDescriptorSet descriptorSet, const std::span<const BindingSetItem> items
+) {
+    std::vector<VkDescriptorBufferInfo> bufferInfos;
+    std::vector<VkDescriptorImageInfo> imageInfos;
+    std::vector<VkWriteDescriptorSet> writes;
+    bufferInfos.reserve(items.size());
+    imageInfos.reserve(items.size());
+    writes.reserve(items.size());
 
-                imageArrayDescriptors.push_back(imageInfo); // item 'taOffsets[ta] + j'
+    for (const BindingSetItem &item : items) {
+        if (IsBufferDescriptor(item.type)) {
+            Buffer *buffer = dynamic_cast<Buffer *>(item.buffer);
+            if (!buffer) {
+                return false;
             }
 
-            taOffset += static_cast<uint32_t>(dsInfo.textureArrays[ta].textures.size());
+            bufferInfos.push_back(VkDescriptorBufferInfo{
+                .buffer = buffer->buffer,
+                .offset = item.offset,
+                .range = item.size > 0 ? item.size : VK_WHOLE_SIZE,
+            });
+            writes.push_back(VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = descriptorSet,
+                .dstBinding = item.slot,
+                .dstArrayElement = item.arrayElement,
+                .descriptorCount = 1,
+                .descriptorType = convertDescriptorType(item.type),
+                .pImageInfo = nullptr,
+                .pBufferInfo = &bufferInfos.back(),
+                .pTexelBufferView = nullptr,
+            });
+            continue;
         }
 
-        for (size_t ta = 0; ta < dsInfo.textureArrays.size(); ta++)
-        {
-            VkWriteDescriptorSet writeSet{};
-            writeSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writeSet.pNext = nullptr;
-            writeSet.dstSet = bindingSet->descriptorSet;
-            writeSet.dstBinding = bindingIdx++;
-            writeSet.dstArrayElement = 0;
-            writeSet.descriptorCount = static_cast<uint32_t>(dsInfo.textureArrays[ta].textures.size());
-            writeSet.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            writeSet.pImageInfo = imageArrayDescriptors.data() + taOffsets[ta];
+        if (IsImageDescriptor(item.type)) {
+            Texture *texture = dynamic_cast<Texture *>(item.texture);
+            Sampler *sampler = dynamic_cast<Sampler *>(item.sampler);
+            VkImageView imageView = VK_NULL_HANDLE;
+            VkImageLayout imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-            descriptorWrites.push_back(writeSet);
-        }
-
-        std::vector<VkDescriptorBufferInfo> bufferArrayDescriptors;
-        for (const auto& ba : dsInfo.bufferArrays)
-        {
-            uint32_t baOffset = static_cast<uint32_t>(bufferArrayDescriptors.size());
-            for (size_t j = 0; j < ba.buffers.size(); j++)
-            {
-                Buffer* buf = dynamic_cast<Buffer*>(ba.buffers[j]);
-                bufferArrayDescriptors.push_back(VkDescriptorBufferInfo{
-                    buf->buffer, 0, VK_WHOLE_SIZE
-                });
+            if (item.type != DescriptorType::SAMPLER) {
+                if (!texture) {
+                    return false;
+                }
+                const TextureSubresource subresource = item.subresource.resolveTextureSubresource(texture->getDesc());
+                imageView = texture->GetOrCreateSubresourceView(subresource)->imageView;
+                const bool useGeneralLayout = item.type == DescriptorType::STORAGE_IMAGE ||
+                                              (texture->permanentState & ResourceStates::UnorderedAccess) !=
+                                                  ResourceStates::Unknown;
+                if (useGeneralLayout) {
+                    imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                } else if (isDepthFormat(convertFormat(texture->desc.format))) {
+                    imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                } else {
+                    imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                }
             }
 
-            VkWriteDescriptorSet writeSet{};
-            writeSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writeSet.pNext = nullptr;
-            writeSet.dstSet = bindingSet->descriptorSet;
-            writeSet.dstBinding = bindingIdx++;
-            writeSet.dstArrayElement = 0;
-            writeSet.descriptorCount = static_cast<uint32_t>(ba.buffers.size());
-            writeSet.descriptorType = convertDescriptorType(ba.dInfo.type);
-            writeSet.pBufferInfo = bufferArrayDescriptors.data() + baOffset;
-
-            descriptorWrites.push_back(writeSet);
+            imageInfos.push_back(VkDescriptorImageInfo{
+                .sampler = sampler ? sampler->sampler : VK_NULL_HANDLE,
+                .imageView = imageView,
+                .imageLayout = imageLayout,
+            });
+            writes.push_back(VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = descriptorSet,
+                .dstBinding = item.slot,
+                .dstArrayElement = item.arrayElement,
+                .descriptorCount = 1,
+                .descriptorType = convertDescriptorType(item.type),
+                .pImageInfo = &imageInfos.back(),
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            });
+            continue;
         }
 
-        vkUpdateDescriptorSets(m_Context.device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(), 0, nullptr);
+        return false;
     }
 
+    if (!writes.empty()) {
+        vkUpdateDescriptorSets(context.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+    return true;
+}
 
-    void CommandList::bindBindingSets(
-        VkPipelineBindPoint bindPoint, VkPipelineLayout pipelineLayout, const BindingSetVector &bindingSets
-    ) {
-        VkDescriptorSet descriptorSets[kMaxBindingSets] = {};
+bool RetainBindingResources(
+    std::vector<ResourceHandle> &resources, const std::span<const BindingSetItem> items
+) {
+    resources.clear();
+    resources.reserve(items.size() * 2);
 
-        uint32_t descriptorMaxIdx = 0u;
-        for (IBindingSet *bindingSet : bindingSets) {
-            if (BindingSet *binding = dynamic_cast<BindingSet *>(bindingSet)) {
-                descriptorSets[descriptorMaxIdx] = binding->descriptorSet;
+    for (const BindingSetItem &item : items) {
+        IResource *itemResources[] = { item.buffer, item.texture, item.sampler };
+        for (IResource *resource : itemResources) {
+            if (!resource) {
+                continue;
             }
 
-            descriptorMaxIdx++;
+            ResourceHandle handle = resource->weak_from_this().lock();
+            if (!handle) {
+                resources.clear();
+                return false;
+            }
+            resources.push_back(std::move(handle));
         }
+    }
 
+    return true;
+}
+
+} // namespace
+
+InputLayoutHandle Device::createInputLayout(
+    const VertexInputAttributeDesc *attributes, const uint32_t attributeCount,
+    const VertexInputBindingDesc *bindings, const uint32_t bindingCount
+) {
+    InputLayout *inputLayout = new InputLayout();
+    inputLayout->inputAttributeDesc.assign(attributes, attributes + attributeCount);
+    inputLayout->inputBindingDesc.assign(bindings, bindings + bindingCount);
+    return InputLayoutHandle(inputLayout);
+}
+
+VkDescriptorPool Device::createDescriptorPool(const BindingLayoutDesc &desc, const uint32_t setCount) {
+    return CreateDescriptorPool(m_Context, desc, setCount);
+}
+
+VkDescriptorPool Device::createDescriptorPool(const BindlessLayoutDesc &desc, const uint32_t setCount) {
+    return CreateDescriptorPool(m_Context, desc, setCount);
+}
+
+BindingLayoutHandle Device::createBindingLayout(const BindingLayoutDesc &desc) {
+    if (!ValidateLayout(desc)) {
+        return nullptr;
+    }
+
+    std::unique_ptr<BindingLayout> layout = std::make_unique<BindingLayout>(m_Context);
+    layout->descriptorSetLayout = CreateDescriptorSetLayout(m_Context, desc);
+    if (!layout->descriptorSetLayout) {
+        return nullptr;
+    }
+    layout->desc = desc;
+    return BindingLayoutHandle(layout.release());
+}
+
+BindingLayoutHandle Device::createBindlessLayout(const BindlessLayoutDesc &desc) {
+    if (!ValidateLayout(desc) || !FindLayoutItem(desc, desc.mutableBindingSlot)) {
+        return nullptr;
+    }
+
+    std::unique_ptr<BindingLayout> layout = std::make_unique<BindingLayout>(m_Context);
+    layout->descriptorSetLayout = CreateDescriptorSetLayout(m_Context, desc);
+    if (!layout->descriptorSetLayout) {
+        return nullptr;
+    }
+    layout->bindlessDesc = desc;
+    layout->isBindless = true;
+    return BindingLayoutHandle(layout.release());
+}
+
+BindingSetHandle Device::createBindingSet(
+    const BindingSetDesc &desc, const BindingLayoutHandle &bindingLayout
+) {
+    BindingLayout *layout = dynamic_cast<BindingLayout *>(bindingLayout.get());
+    if (!layout || layout->isBindless || !ValidateBindingItems(layout->desc, desc.bindings)) {
+        return nullptr;
+    }
+
+    for (const BindingLayoutItem &layoutItem : layout->desc.bindings) {
+        uint32_t count = 0;
+        for (const BindingSetItem &item : desc.bindings) {
+            count += item.slot == layoutItem.slot ? 1u : 0u;
+        }
+        if (count != layoutItem.count) {
+            return nullptr;
+        }
+    }
+
+    std::unique_ptr<BindingSet> bindingSet = std::make_unique<BindingSet>(m_Context);
+    bindingSet->descriptorPool = createDescriptorPool(layout->desc);
+    if (!bindingSet->descriptorPool) {
+        return nullptr;
+    }
+    bindingSet->descriptorSet = AllocateDescriptorSet(m_Context, bindingSet->descriptorPool, layout->descriptorSetLayout);
+    if (!bindingSet->descriptorSet) {
+        return nullptr;
+    }
+    if (!RetainBindingResources(bindingSet->resources, desc.bindings) ||
+        !WriteBindings(m_Context, bindingSet->descriptorSet, desc.bindings)) {
+        return nullptr;
+    }
+    bindingSet->desc = desc;
+    bindingSet->layout = bindingLayout;
+    return BindingSetHandle(bindingSet.release());
+}
+
+bool Device::updateBindingSet(IBindingSet *bindingSet, const BindingSetDesc &desc) {
+    BindingSet *set = dynamic_cast<BindingSet *>(bindingSet);
+    BindingLayout *layout = set ? dynamic_cast<BindingLayout *>(set->layout.get()) : nullptr;
+    if (!layout || layout->isBindless || !ValidateBindingItems(layout->desc, desc.bindings)) {
+        return false;
+    }
+
+    for (const BindingLayoutItem &layoutItem : layout->desc.bindings) {
+        uint32_t count = 0;
+        for (const BindingSetItem &item : desc.bindings) {
+            count += item.slot == layoutItem.slot ? 1u : 0u;
+        }
+        if (count != layoutItem.count) {
+            return false;
+        }
+    }
+
+    std::vector<ResourceHandle> resources;
+    if (!RetainBindingResources(resources, desc.bindings) ||
+        !WriteBindings(m_Context, set->descriptorSet, desc.bindings)) {
+        return false;
+    }
+    set->resources = std::move(resources);
+    set->desc = desc;
+    return true;
+}
+
+DescriptorTableHandle Device::createDescriptorTable(const BindingLayoutHandle &bindingLayout) {
+    BindingLayout *layout = dynamic_cast<BindingLayout *>(bindingLayout.get());
+    if (!layout || !layout->isBindless) {
+        return nullptr;
+    }
+
+    std::unique_ptr<DescriptorTable> table = std::make_unique<DescriptorTable>(m_Context);
+    table->descriptorPool = createDescriptorPool(layout->bindlessDesc);
+    if (!table->descriptorPool) {
+        return nullptr;
+    }
+    table->descriptorSet = AllocateDescriptorSet(m_Context, table->descriptorPool, layout->descriptorSetLayout);
+    if (!table->descriptorSet) {
+        return nullptr;
+    }
+    table->layout = bindingLayout;
+    table->capacity = FindLayoutItem(layout->bindlessDesc, layout->bindlessDesc.mutableBindingSlot)->count;
+    return DescriptorTableHandle(table.release());
+}
+
+void Device::resizeDescriptorTable(IDescriptorTable *descriptorTable, const uint32_t newSize) {
+    DescriptorTable *table = dynamic_cast<DescriptorTable *>(descriptorTable);
+    BindingLayout *layout = table ? dynamic_cast<BindingLayout *>(table->layout.get()) : nullptr;
+    if (!layout) {
+        return;
+    }
+    const BindingLayoutItem *item = FindLayoutItem(layout->bindlessDesc, layout->bindlessDesc.mutableBindingSlot);
+    if (item && newSize <= item->count) {
+        table->capacity = newSize;
+    }
+}
+
+bool Device::writeDescriptorTable(IDescriptorTable *descriptorTable, const BindingSetItem &item) {
+    return writeDescriptorTable(descriptorTable, std::span<const BindingSetItem>(&item, 1));
+}
+
+bool Device::writeDescriptorTable(
+    IDescriptorTable *descriptorTable, const std::span<const BindingSetItem> items
+) {
+    DescriptorTable *table = dynamic_cast<DescriptorTable *>(descriptorTable);
+    BindingLayout *layout = table ? dynamic_cast<BindingLayout *>(table->layout.get()) : nullptr;
+    if (!layout || !ValidateBindingItems(layout->bindlessDesc, items)) {
+        return false;
+    }
+
+    for (const BindingSetItem &item : items) {
+        if (item.slot == layout->bindlessDesc.mutableBindingSlot && item.arrayElement >= table->capacity) {
+            return false;
+        }
+    }
+    return WriteBindings(m_Context, table->descriptorSet, items);
+}
+
+bool CommandList::validateBindingSets(
+    const BindingSetVector &bindingSets, const std::vector<BindingLayoutHandle> &bindingLayouts
+) const {
+    if (bindingSets.size() != bindingLayouts.size()) {
+        return false;
+    }
+
+    for (size_t index = 0; index < bindingSets.size(); ++index) {
+        if (!bindingSets[index] || !bindingLayouts[index]) {
+            return false;
+        }
+        IBindingLayout *bindingSetLayout = bindingSets[index]->getLayout();
+        if (!bindingSetLayout || !AreBindingLayoutsCompatible(*bindingSetLayout, *bindingLayouts[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void CommandList::bindBindingSets(
+    const VkPipelineBindPoint bindPoint, const VkPipelineLayout pipelineLayout,
+    const BindingSetVector &bindingSets
+) {
+    VkDescriptorSet descriptorSets[kMaxBindingSets] = {};
+    uint32_t descriptorCount = 0;
+    for (IBindingSet *bindingSet : bindingSets) {
+        if (BindingSet *set = dynamic_cast<BindingSet *>(bindingSet)) {
+            descriptorSets[descriptorCount++] = set->descriptorSet;
+            m_CurrentCommandBuffer->trackResource(set);
+        } else if (DescriptorTable *table = dynamic_cast<DescriptorTable *>(bindingSet)) {
+            descriptorSets[descriptorCount++] = table->descriptorSet;
+        } else {
+            return;
+        }
+    }
+
+    if (descriptorCount > 0) {
         vkCmdBindDescriptorSets(
-            m_CurrentCommandBuffer->commandBuffer,
-            bindPoint,
-            pipelineLayout,
-            0,
-            descriptorMaxIdx,
-            descriptorSets,
-            0,
+            m_CurrentCommandBuffer->commandBuffer, bindPoint, pipelineLayout, 0, descriptorCount, descriptorSets, 0,
             nullptr
         );
     }
+}
 
-    BindingLayout::~BindingLayout()
-    {
-        if (descriptorSetLayout) {
-            vkDestroyDescriptorSetLayout(m_Context.device, descriptorSetLayout, nullptr);
-            descriptorSetLayout = VkDescriptorSetLayout();
-        }
-    }
-
-    BindingSet::BindingSet(const VulkanContext& context)
-	    : m_Context(context)
-    {}
-
-    BindingSet::~BindingSet() {
-        if (descriptorPool) {
-            vkDestroyDescriptorPool(m_Context.device, descriptorPool, nullptr);
-            descriptorPool = VkDescriptorPool();
-            descriptorSet = VkDescriptorSet();
-        }
+BindingLayout::~BindingLayout() {
+    if (descriptorSetLayout) {
+        vkDestroyDescriptorSetLayout(m_Context.device, descriptorSetLayout, nullptr);
     }
 }
+
+BindingSet::BindingSet(const VulkanContext &context)
+    : m_Context(context) {}
+
+BindingSet::~BindingSet() {
+    if (descriptorPool) {
+        vkDestroyDescriptorPool(m_Context.device, descriptorPool, nullptr);
+    }
+}
+
+DescriptorTable::~DescriptorTable() {
+    if (descriptorPool) {
+        vkDestroyDescriptorPool(m_Context.device, descriptorPool, nullptr);
+    }
+}
+
+} // namespace RHI::Vulkan

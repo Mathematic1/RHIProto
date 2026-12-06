@@ -25,6 +25,7 @@ namespace RHI::Vulkan
         beginInfo.pInheritanceInfo = nullptr;
 
         vkBeginCommandBuffer(m_CurrentCommandBuffer->commandBuffer, &beginInfo);
+        m_CurrentCommandBuffer->trackResource(this);
 
         clearState();
     }
@@ -33,6 +34,7 @@ namespace RHI::Vulkan
     {
         endRenderPass();
 
+        m_StateTracker.keepBufferInitialStates();
         m_StateTracker.keepTextureInitialStates();
         commitBarriers();
 
@@ -67,6 +69,7 @@ namespace RHI::Vulkan
 
         m_CurrentGraphicsState = GraphicsState();
         m_CurrentComputeState = ComputeState();
+        m_BindingStatesDirty = false;
     }
 
     void CommandList::queueWaitIdle()
@@ -83,6 +86,16 @@ namespace RHI::Vulkan
     {
         Buffer* srcBuf = dynamic_cast<Buffer*>(srcBuffer);
         Buffer* dstBuf = dynamic_cast<Buffer*>(dstBuffer);
+        assert(srcBuf && dstBuf);
+
+        endRenderPass();
+        requireBufferState(srcBuffer, ResourceStates::CopySource);
+        requireBufferState(dstBuffer, ResourceStates::CopyDestination);
+        m_BindingStatesDirty = true;
+        commitBarriers();
+
+        m_CurrentCommandBuffer->trackResource(srcBuf);
+        m_CurrentCommandBuffer->trackResource(dstBuf);
 
         VkBufferCopy copyRegion{};
         copyRegion.srcOffset = 0;
@@ -96,6 +109,11 @@ namespace RHI::Vulkan
     {
         Texture* tex = dynamic_cast<Texture*>(texture);
         Buffer* buf = dynamic_cast<Buffer*>(buffer);
+
+        endRenderPass();
+        requireBufferState(buffer, ResourceStates::CopySource);
+        commitBarriers();
+        m_CurrentCommandBuffer->trackResource(buf);
 
         const uint32_t mipWidth = std::max(tex->desc.width >> mipLevel, 1u);
         const uint32_t mipHeight = std::max(tex->desc.height >> mipLevel, 1u);
@@ -119,6 +137,11 @@ namespace RHI::Vulkan
     {
         Buffer* buf = dynamic_cast<Buffer*>(buffer);
         Texture* tex = dynamic_cast<Texture*>(texture);
+
+        endRenderPass();
+        requireBufferState(buffer, ResourceStates::CopySource);
+        commitBarriers();
+        m_CurrentCommandBuffer->trackResource(buf);
 
         FormatInfo formatInfo = getFormatInfo(tex->getDesc().format);
         uint32_t mipWidth = tex->getDesc().width, mipHeight = tex->getDesc().height, mipDepth = tex->getDesc().depth;
@@ -258,6 +281,10 @@ namespace RHI::Vulkan
         Buffer* indirectParams = dynamic_cast<Buffer*>(m_CurrentGraphicsState.indirectParams);
         Buffer* vkCountBuffer = dynamic_cast<Buffer*>(countBuffer);
         assert(indirectParams && vkCountBuffer);
+        assert((m_StateTracker.getBufferState(vkCountBuffer) & ResourceStates::IndirectArgument) ==
+               ResourceStates::IndirectArgument);
+
+        m_CurrentCommandBuffer->trackResource(vkCountBuffer);
 
         vkCmdDrawIndirectCount(
             m_CurrentCommandBuffer->commandBuffer,
@@ -280,6 +307,10 @@ namespace RHI::Vulkan
         Buffer* indirectParams = dynamic_cast<Buffer*>(m_CurrentGraphicsState.indirectParams);
         Buffer* vkCountBuffer = dynamic_cast<Buffer*>(countBuffer);
         assert(indirectParams && vkCountBuffer);
+        assert((m_StateTracker.getBufferState(vkCountBuffer) & ResourceStates::IndirectArgument) ==
+               ResourceStates::IndirectArgument);
+
+        m_CurrentCommandBuffer->trackResource(vkCountBuffer);
 
         vkCmdDrawIndexedIndirectCount(
             m_CurrentCommandBuffer->commandBuffer,

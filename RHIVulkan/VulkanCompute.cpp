@@ -87,7 +87,8 @@ namespace RHI::Vulkan
 
         ComputePipeline* pipeline = dynamic_cast<ComputePipeline*>(state.pipeline);
 
-        if (m_EnableAutoBarriers && arraysAreDifferent(state.bindings, m_CurrentComputeState.bindings))
+        if (m_EnableAutoBarriers &&
+            (m_BindingStatesDirty || arraysAreDifferent(state.bindings, m_CurrentComputeState.bindings)))
         {
             for (size_t i = 0; i < state.bindings.size() && i < pipeline->desc.bindingLayouts.size(); i++)
             {
@@ -102,7 +103,7 @@ namespace RHI::Vulkan
         {
             vkCmdBindPipeline(m_CurrentCommandBuffer->commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
 
-            m_CurrentCommandBuffer->referencedResources.push_back(state.pipeline);
+            m_CurrentCommandBuffer->trackResource(state.pipeline);
         }
 
         if (arraysAreDifferent(m_CurrentComputeState.bindings, state.bindings))
@@ -114,6 +115,7 @@ namespace RHI::Vulkan
         m_CurrentPushConstantsVisibility = pipeline->pushConstantsVisibility;
 
         commitBarriers();
+        m_BindingStatesDirty = false;
 
         m_CurrentGraphicsState = {};
         m_CurrentComputeState = state;

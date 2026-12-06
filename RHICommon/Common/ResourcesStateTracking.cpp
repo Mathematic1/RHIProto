@@ -1,5 +1,7 @@
 #include <Common/ResourcesStateTracking.hpp>
 
+#include <cassert>
+
 namespace RHI {
 namespace {
 uint32_t calcSubresource(uint32_t mipLevel, uint32_t arraySlice, uint32_t mipCount) {
@@ -76,6 +78,14 @@ void CommandListStateTracker::setPermanentTextureState(TextureStateInfo *texture
     }
 }
 
+void CommandListStateTracker::setEnableUavBarriersForTexture(
+    TextureStateInfo *texture, bool enableBarriers
+) {
+    TextureState *tracking = getTextureStateTracking(texture, true);
+    tracking->enableUavBarriers = enableBarriers;
+    tracking->firstUavBarrierPlaced = false;
+}
+
 TextureState *CommandListStateTracker::getTextureStateTracking(TextureStateInfo *texture, bool allowCreate) {
     auto it = m_TextureStates.find(texture);
 
@@ -94,6 +104,26 @@ TextureState *CommandListStateTracker::getTextureStateTracking(TextureStateInfo 
 
     if (texture->descReference.keepInitialState) {
         trackingState->state = texture->stateInitialized ? texture->descReference.initialState : ResourceStates::Common;
+    }
+
+    return trackingState;
+}
+
+BufferState *CommandListStateTracker::getBufferStateTracking(BufferStateInfo *buffer, bool allowCreate) {
+    auto it = m_BufferStates.find(buffer);
+    if (it != m_BufferStates.end()) {
+        return it->second.get();
+    }
+    if (!allowCreate) {
+        return nullptr;
+    }
+
+    std::unique_ptr<BufferState> tracking = std::make_unique<BufferState>();
+    BufferState *trackingState = tracking.get();
+    m_BufferStates.emplace(buffer, std::move(tracking));
+
+    if (buffer->keepInitialState) {
+        trackingState->state = buffer->initialState;
     }
 
     return trackingState;
@@ -127,9 +157,12 @@ void CommandListStateTracker::requireTextureState(
     const bool entireTexture = isEntireTexture(resolved, desc);
 
     if (entireTexture && tracking->subresourceStates.empty()) {
-        ResourceStates before = tracking->state;
+        const ResourceStates before = tracking->state;
+        const bool transitionNecessary = before != requiredState;
+        const bool uavNecessary = (requiredState & ResourceStates::UnorderedAccess) != ResourceStates::Unknown &&
+                                  (tracking->enableUavBarriers || !tracking->firstUavBarrierPlaced);
 
-        if (before != requiredState) {
+        if (transitionNecessary || uavNecessary) {
             TextureBarrier barrier{};
             barrier.texture = texture;
             barrier.entireTexture = true;
@@ -140,18 +173,26 @@ void CommandListStateTracker::requireTextureState(
         }
 
         tracking->state = requiredState;
+        if (uavNecessary && !transitionNecessary) {
+            tracking->firstUavBarrierPlaced = true;
+        }
     } else {
         if (tracking->subresourceStates.empty()) {
             tracking->subresourceStates.resize(desc.mipLevels * desc.layerCount, tracking->state);
             tracking->state = ResourceStates::Unknown;
         }
 
+        bool anyUavBarrier = false;
         for (uint32_t layer = resolved.baseArrayLayer; layer < resolved.baseArrayLayer + resolved.layerCount; ++layer) {
             for (uint32_t mip = resolved.mipLevel; mip < resolved.mipLevel + resolved.mipLevelCount; ++mip) {
-                uint32_t idx = layer * desc.mipLevels + mip;
+                const uint32_t idx = layer * desc.mipLevels + mip;
 
-                ResourceStates before = tracking->subresourceStates[idx];
-                if (before != requiredState) {
+                const ResourceStates before = tracking->subresourceStates[idx];
+                const bool transitionNecessary = before != requiredState;
+                const bool uavNecessary =
+                    (requiredState & ResourceStates::UnorderedAccess) != ResourceStates::Unknown && !anyUavBarrier &&
+                    (tracking->enableUavBarriers || !tracking->firstUavBarrierPlaced);
+                if (transitionNecessary || uavNecessary) {
                     TextureBarrier barrier{};
                     barrier.texture = texture;
                     barrier.entireTexture = false;
@@ -164,7 +205,71 @@ void CommandListStateTracker::requireTextureState(
                 }
 
                 tracking->subresourceStates[idx] = requiredState;
+                if (uavNecessary && !transitionNecessary) {
+                    anyUavBarrier = true;
+                    tracking->firstUavBarrierPlaced = true;
+                }
             }
+        }
+    }
+}
+
+void CommandListStateTracker::beginTrackingBufferState(BufferStateInfo *buffer, ResourceStates state) {
+    getBufferStateTracking(buffer, true)->state = state;
+}
+
+void CommandListStateTracker::setPermanentBufferState(BufferStateInfo *buffer, ResourceStates state) {
+    requireBufferState(buffer, state);
+    m_PermanentBufferStates.emplace_back(buffer, state);
+    getBufferStateTracking(buffer, true)->permanentTransition = true;
+}
+
+void CommandListStateTracker::setEnableUavBarriersForBuffer(BufferStateInfo *buffer, bool enableBarriers) {
+    BufferState *tracking = getBufferStateTracking(buffer, true);
+    tracking->enableUavBarriers = enableBarriers;
+    tracking->firstUavBarrierPlaced = false;
+}
+
+ResourceStates CommandListStateTracker::getBufferState(BufferStateInfo *buffer) {
+    const BufferState *tracking = getBufferStateTracking(buffer, false);
+    return tracking ? tracking->state : ResourceStates::Unknown;
+}
+
+void CommandListStateTracker::requireBufferState(BufferStateInfo *buffer, ResourceStates requiredState) {
+    if (buffer->permanentState != ResourceStates::Unknown) {
+        assert((buffer->permanentState & requiredState) == requiredState);
+        return;
+    }
+
+    BufferState *tracking = getBufferStateTracking(buffer, true);
+    const bool transitionNecessary = tracking->state != requiredState;
+    const bool uavNecessary = (requiredState & ResourceStates::UnorderedAccess) != ResourceStates::Unknown &&
+                              (tracking->enableUavBarriers || !tracking->firstUavBarrierPlaced);
+
+    if (transitionNecessary) {
+        for (BufferBarrier &barrier : m_BufferBarriers) {
+            if (barrier.buffer == buffer) {
+                barrier.stateAfter = barrier.stateAfter | requiredState;
+                tracking->state = barrier.stateAfter;
+                return;
+            }
+        }
+    }
+
+    if (transitionNecessary || uavNecessary) {
+        m_BufferBarriers.push_back({ buffer, tracking->state, requiredState });
+    }
+    if (uavNecessary && !transitionNecessary) {
+        tracking->firstUavBarrierPlaced = true;
+    }
+    tracking->state = requiredState;
+}
+
+void CommandListStateTracker::keepBufferInitialStates() {
+    for (auto &[buffer, tracking] : m_BufferStates) {
+        if (buffer->keepInitialState && buffer->permanentState == ResourceStates::Unknown &&
+            !tracking->permanentTransition) {
+            requireBufferState(buffer, buffer->initialState);
         }
     }
 }
@@ -188,6 +293,15 @@ void CommandListStateTracker::commandListSubmitted() {
     }
     m_PermanentTextureStates.clear();
 
+    for (auto [buffer, state] : m_PermanentBufferStates) {
+        if (buffer->permanentState != ResourceStates::Unknown && buffer->permanentState != state) {
+            assert(false && "Attempted to change a permanent buffer state");
+            continue;
+        }
+        buffer->permanentState = state;
+    }
+    m_PermanentBufferStates.clear();
+
     for (const auto &[texture, stateTracking] : m_TextureStates) {
         if (texture->descReference.keepInitialState && !texture->stateInitialized) {
             texture->stateInitialized = true;
@@ -195,6 +309,7 @@ void CommandListStateTracker::commandListSubmitted() {
     }
 
     m_TextureStates.clear();
+    m_BufferStates.clear();
 }
 
 }

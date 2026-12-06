@@ -376,6 +376,7 @@ namespace RHI::Vulkan
         //renderPassInfo.pClearValues = clearValues;
 
         vkCmdBeginRenderPass(m_CurrentCommandBuffer->commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+        m_CurrentCommandBuffer->trackResource(framebuffer);
     }
 
     void CommandList::endRenderPass()
@@ -414,6 +415,7 @@ namespace RHI::Vulkan
             vkCmdBindPipeline(
                 m_CurrentCommandBuffer->commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline
             );
+            m_CurrentCommandBuffer->trackResource(state.pipeline);
         }
 
         if (m_CurrentGraphicsState.viewport.viewport != state.viewport.viewport) {
@@ -447,6 +449,7 @@ namespace RHI::Vulkan
                 state.indexBufferBinding.offset,
                 state.indexBufferBinding.index32BitType ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16
             );
+            m_CurrentCommandBuffer->trackResource(indexBuf);
         }
 
         if (!state.vertexBufferBindings.empty() && arraysAreDifferent(state.vertexBufferBindings, m_CurrentGraphicsState.vertexBufferBindings)) {
@@ -458,6 +461,7 @@ namespace RHI::Vulkan
                     vertexBuffers[vertexBinding.bindingSlot] = vertexBuffer->buffer;
                     vertexBuffersOffsets[vertexBinding.bindingSlot] = vertexBinding.offset;
                     maxVertexBufferIndex = std::max(vertexBinding.bindingSlot, maxVertexBufferIndex);
+                    m_CurrentCommandBuffer->trackResource(vertexBuffer);
                 }
             }
 
@@ -476,6 +480,10 @@ namespace RHI::Vulkan
 
         if (updatePipeline || arraysAreDifferent(m_CurrentGraphicsState.bindingSets, state.bindingSets)) {
             bindBindingSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pso->pipelineLayout, state.bindingSets);
+        }
+
+        if (state.indirectParams) {
+            m_CurrentCommandBuffer->trackResource(state.indirectParams);
         }
 
         m_CurrentGraphicsState = state;

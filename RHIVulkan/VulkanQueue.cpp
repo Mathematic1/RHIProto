@@ -1,5 +1,4 @@
 #include <VulkanBackend.hpp>
-
 namespace RHI::Vulkan
 {
     TrackedCommandBuffer::~TrackedCommandBuffer()
@@ -106,6 +105,8 @@ namespace RHI::Vulkan
 
         for (const TrackedCommandBufferPtr &cmd : submissions) {
             if (cmd->submissionID <= lastFinishedID) {
+                checkSuccess(vkResetCommandPool(m_Context.device, cmd->commandPool, 0));
+                cmd->referencedResources.clear();
                 cmd->referencedStagingBuffers.clear();
                 cmd->submissionID = 0;
                 m_CommandBuffersPool.push_back(cmd);

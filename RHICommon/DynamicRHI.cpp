@@ -22,7 +22,7 @@ namespace RHI
                 framebufferDesc.setDepthAttachment({ GetDepthBuffer() });
             }
 
-            IRenderPass *renderPass = getDevice()->createRenderPass(framebufferDesc, m_DeviceParams.renderPassCreateInfo);
+            RenderPassHandle renderPass = getDevice()->createRenderPass(framebufferDesc, m_DeviceParams.renderPassCreateInfo);
             m_SwapChainFramebuffers[index] = getDevice()->createFramebuffer(renderPass, framebufferDesc);
         }
     }

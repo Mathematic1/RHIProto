@@ -486,8 +486,8 @@ namespace RHI::Vulkan
         auto resolvedSrcRegion = srcRegion.resolveRegion(srcTex->desc);
         auto resolvedDstRegion = dstRegion.resolveRegion(dstTex->desc);
 
-        m_CurrentCommandBuffer->referencedResources.push_back(srcTex);
-        m_CurrentCommandBuffer->referencedResources.push_back(dstTex);
+        m_CurrentCommandBuffer->trackResource(srcTex);
+        m_CurrentCommandBuffer->trackResource(dstTex);
 
         VkImageCopy imageCopyRegion{};
         imageCopyRegion.srcSubresource.aspectMask = pickImageAspect(srcTex->desc.format);
@@ -584,8 +584,8 @@ namespace RHI::Vulkan
         auto resolvedSrcRegion = srcRegion.resolveRegion(srcTex->desc);
         auto resolvedDstRegion = dstRegion.resolveRegion(dstTex->desc);
 
-        m_CurrentCommandBuffer->referencedResources.push_back(srcTex);
-        m_CurrentCommandBuffer->referencedResources.push_back(dstTex);
+        m_CurrentCommandBuffer->trackResource(srcTex);
+        m_CurrentCommandBuffer->trackResource(dstTex);
 
         VkImageBlit imageBlitRegion{};
         imageBlitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -642,8 +642,8 @@ namespace RHI::Vulkan
         Texture *srcTex = dynamic_cast<Texture *>(srcTexture);
         Texture *dstTex = dynamic_cast<Texture *>(dstTexture);
 
-        m_CurrentCommandBuffer->referencedResources.push_back(srcTex);
-        m_CurrentCommandBuffer->referencedResources.push_back(dstTex);
+        m_CurrentCommandBuffer->trackResource(srcTex);
+        m_CurrentCommandBuffer->trackResource(dstTex);
 
         VkImageResolve imageResolveRegion{};
         imageResolveRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -686,7 +686,7 @@ namespace RHI::Vulkan
 
         Texture *tex = dynamic_cast<Texture *>(texture);
 
-        m_CurrentCommandBuffer->referencedResources.push_back(tex);
+        m_CurrentCommandBuffer->trackResource(tex);
 
         VkClearColorValue clearColorValue{};
         clearColorValue.float32[0] = color.r;
@@ -730,7 +730,7 @@ namespace RHI::Vulkan
 
         Texture *tex = dynamic_cast<Texture *>(texture);
 
-        m_CurrentCommandBuffer->referencedResources.push_back(tex);
+        m_CurrentCommandBuffer->trackResource(tex);
 
         VkClearDepthStencilValue clearDepthStencilValue{};
         clearDepthStencilValue.depth = depthValue;

@@ -111,13 +111,33 @@ namespace RHI::Vulkan
     static const ResourceStateMapping c_ResourceStateMappings[] = {
         {          ResourceStates::Common,VK_IMAGE_LAYOUT_UNDEFINED,                                                                          0,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT                                                                                                                                                       },
 
-        {  ResourceStates::ShaderResource,
+        {     ResourceStates::VertexBuffer,
+         VK_IMAGE_LAYOUT_UNDEFINED,                                           VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT,
+         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT                                                                                                                                                  },
+
+        {      ResourceStates::IndexBuffer,
+         VK_IMAGE_LAYOUT_UNDEFINED,                                                    VK_ACCESS_INDEX_READ_BIT,
+         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT                                                                                                                                                  },
+
+        {   ResourceStates::ConstantBuffer,
+         VK_IMAGE_LAYOUT_UNDEFINED,                                                  VK_ACCESS_UNIFORM_READ_BIT,
+         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT                                                                  },
+
+        {  ResourceStates::PixelShaderResource,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,                                                  VK_ACCESS_SHADER_READ_BIT,
          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT                                                                                                                                              },
 
+        {  ResourceStates::NonPixelShaderResource,
+         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,                                                  VK_ACCESS_SHADER_READ_BIT,
+         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT | VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT },
+
         { ResourceStates::UnorderedAccess,
          VK_IMAGE_LAYOUT_GENERAL,                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT                                                                                                       },
+         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT                                                                  },
+
+        { ResourceStates::IndirectArgument,
+         VK_IMAGE_LAYOUT_UNDEFINED,                                         VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT                                                                                                                                                 },
 
         {    ResourceStates::RenderTarget,
          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -147,13 +167,25 @@ namespace RHI::Vulkan
             return { ResourceStates::Unknown, VK_IMAGE_LAYOUT_UNDEFINED, 0, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT };
         }
 
+        ResourceStateMapping result{
+            state,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            0,
+            0,
+        };
         for (const ResourceStateMapping &mapping : c_ResourceStateMappings) {
             if ((state & mapping.state) == mapping.state) {
-                return mapping;
+                result.accessMask |= mapping.accessMask;
+                result.stages |= mapping.stages;
+                if (mapping.layout != VK_IMAGE_LAYOUT_UNDEFINED) {
+                    result.layout = mapping.layout;
+                }
             }
         }
-
-        return c_ResourceStateMappings[0];
+        if (result.stages == 0) {
+            result.stages = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        }
+        return result;
     }
 
     VkPrimitiveTopology convertPrimitiveTopology(PrimitiveType type)
@@ -217,7 +249,8 @@ namespace RHI::Vulkan
         case DescriptorType::UNIFORM_TEXEL_BUFFER: return VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
         case DescriptorType::STORAGE_TEXEL_BUFFER: return VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
         case DescriptorType::UNIFORM_BUFFER: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        case DescriptorType::STORAGE_BUFFER: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        case DescriptorType::STORAGE_BUFFER_SRV:
+        case DescriptorType::STORAGE_BUFFER_UAV: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         case DescriptorType::UNIFORM_BUFFER_DYNAMIC: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         case DescriptorType::STORAGE_BUFFER_DYNAMIC: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
         case DescriptorType::INPUT_ATTACHMENT: return VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;

@@ -3,7 +3,7 @@
 
 namespace RHI
 {
-    class IResource
+    class IResource : public std::enable_shared_from_this<IResource>
     {
     public:
         //TODO: fix access memory
