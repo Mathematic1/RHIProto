@@ -138,6 +138,11 @@ ResourceStates CommandListStateTracker::getTextureSubresourceState(
         return ResourceStates::Unknown;
     }
 
+    // tracked as a whole texture: subresourceStates is empty
+    if (tracking->subresourceStates.empty()) {
+        return tracking->state;
+    }
+
     uint32_t subresource = calcSubresource(mipLevel, arraySlice, texture->descReference.mipLevels);
     return tracking->subresourceStates[subresource];
 }
@@ -231,8 +236,16 @@ void CommandListStateTracker::setEnableUavBarriersForBuffer(BufferStateInfo *buf
 }
 
 ResourceStates CommandListStateTracker::getBufferState(BufferStateInfo *buffer) {
+    // requireBufferState does not track buffers in a permanent state
+    if (buffer->permanentState != ResourceStates::Unknown) {
+        return buffer->permanentState;
+    }
+
     const BufferState *tracking = getBufferStateTracking(buffer, false);
-    return tracking ? tracking->state : ResourceStates::Unknown;
+    if (!tracking) {
+        return buffer->keepInitialState ? buffer->initialState : ResourceStates::Unknown;
+    }
+    return tracking->state;
 }
 
 void CommandListStateTracker::requireBufferState(BufferStateInfo *buffer, ResourceStates requiredState) {

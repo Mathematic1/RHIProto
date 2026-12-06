@@ -33,6 +33,8 @@ namespace RHI::Vulkan
 
     uint64_t Queue::submit(std::vector<IRHICommandList *> &commandLists, size_t numCommandLists)
     {
+        std::lock_guard lock_guard(m_Mutex); // guards the in-flight list and semaphore lists
+
         std::vector<VkPipelineStageFlags> waitStageArray(m_WaitSemaphores.size());
         std::vector<VkCommandBuffer> commandBuffers(numCommandLists);
 
@@ -99,6 +101,8 @@ namespace RHI::Vulkan
 
     void Queue::retireCommandBuffers()
     {
+        std::lock_guard lock_guard(m_Mutex); // the pool is shared with getOrCreateCommandBuffer
+
         std::list<TrackedCommandBufferPtr> submissions = std::move(m_CommandBuffersInFlight);
 
         uint64_t lastFinishedID = updateLastFinishedID();

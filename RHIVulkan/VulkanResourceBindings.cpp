@@ -496,6 +496,7 @@ void CommandList::bindBindingSets(
             m_CurrentCommandBuffer->trackResource(set);
         } else if (DescriptorTable *table = dynamic_cast<DescriptorTable *>(bindingSet)) {
             descriptorSets[descriptorCount++] = table->descriptorSet;
+            m_CurrentCommandBuffer->trackResource(table);
         } else {
             return;
         }

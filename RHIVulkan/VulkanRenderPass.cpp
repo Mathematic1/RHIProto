@@ -47,7 +47,7 @@ namespace RHI::Vulkan
             exit(EXIT_FAILURE);
         }
 
-        m_Resources.allRenderPasses.push_back(renderPass);
+        //m_Resources.allRenderPasses.push_back(renderPass);
         rp->info = ci;
         rp->handle = renderPass;
         return rp;

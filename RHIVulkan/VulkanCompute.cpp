@@ -87,12 +87,29 @@ namespace RHI::Vulkan
 
         ComputePipeline* pipeline = dynamic_cast<ComputePipeline*>(state.pipeline);
 
-        if (m_EnableAutoBarriers &&
-            (m_BindingStatesDirty || arraysAreDifferent(state.bindings, m_CurrentComputeState.bindings)))
+        // Binding sets with UAVs are revisited even when unchanged, so that consecutive dispatches
+        // writing the same resources get their UAV barriers (see setEnableUavBarriersFor*).
+        const auto hasUavBindings = [](IBindingSet *bindingSet) {
+            const BindingSetDesc *desc = bindingSet ? bindingSet->getDesc() : nullptr;
+            if (!desc) {
+                return false;
+            }
+            for (const BindingSetItem &item : desc->bindings) {
+                if (item.type == DescriptorType::STORAGE_IMAGE || item.type == DescriptorType::STORAGE_BUFFER_UAV) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const bool bindingsChanged =
+            m_BindingStatesDirty || arraysAreDifferent(state.bindings, m_CurrentComputeState.bindings);
+
+        if (m_EnableAutoBarriers)
         {
             for (size_t i = 0; i < state.bindings.size() && i < pipeline->desc.bindingLayouts.size(); i++)
             {
-                if (m_EnableAutoBarriers)
+                if (bindingsChanged || hasUavBindings(state.bindings[i]))
                 {
                     setResourceStatesForBindingSet(state.bindings[i]);
                 }

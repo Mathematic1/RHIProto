@@ -507,12 +507,12 @@ namespace RHI::Vulkan
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(
                 srcTex,
-                { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, 1 },
+                { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, srcSubresource.layerCount },
                 ResourceStates::CopySource
             );
             m_StateTracker.requireTextureState(
                 dstTex,
-                { dstSubresource.mipLevel, 1, dstSubresource.baseArrayLayer, 1 },
+                { dstSubresource.mipLevel, 1, dstSubresource.baseArrayLayer, dstSubresource.layerCount },
                 ResourceStates::CopyDestination
             );
         }
@@ -556,10 +556,17 @@ namespace RHI::Vulkan
 
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(
-                srcTex, { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, 1 }, ResourceStates::CopySource
+                srcTex,
+                { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, srcSubresource.layerCount },
+                ResourceStates::CopySource
             );
         }
+        requireBufferState(dstBuffer, ResourceStates::CopyDestination);
+        m_BindingStatesDirty = true;
         commitBarriers();
+
+        m_CurrentCommandBuffer->trackResource(srcTex);
+        m_CurrentCommandBuffer->trackResource(dstBuf);
 
         vkCmdCopyImageToBuffer(
             m_CurrentCommandBuffer->commandBuffer,
@@ -611,11 +618,13 @@ namespace RHI::Vulkan
 
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(
-                srcTex, { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, 1 }, ResourceStates::CopySource
+                srcTex,
+                { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, srcSubresource.layerCount },
+                ResourceStates::CopySource
             );
             m_StateTracker.requireTextureState(
                 dstTex,
-                { dstSubresource.mipLevel, 1, dstSubresource.baseArrayLayer, 1 },
+                { dstSubresource.mipLevel, 1, dstSubresource.baseArrayLayer, dstSubresource.layerCount },
                 ResourceStates::CopyDestination
             );
         }
@@ -660,11 +669,13 @@ namespace RHI::Vulkan
 
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(
-                srcTex, { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, 1 }, ResourceStates::CopySource
+                srcTex,
+                { srcSubresource.mipLevel, 1, srcSubresource.baseArrayLayer, srcSubresource.layerCount },
+                ResourceStates::CopySource
             );
             m_StateTracker.requireTextureState(
                 dstTex,
-                { dstSubresource.mipLevel, 1, dstSubresource.baseArrayLayer, 1 },
+                { dstSubresource.mipLevel, 1, dstSubresource.baseArrayLayer, dstSubresource.layerCount },
                 ResourceStates::CopyDestination
             );
         }
@@ -702,9 +713,7 @@ namespace RHI::Vulkan
         imageSubresourceRange.layerCount = subresource.layerCount;
 
         if (m_EnableAutoBarriers) {
-            m_StateTracker.requireTextureState(
-                tex, { subresource.mipLevel, 1, subresource.baseArrayLayer, 1 }, ResourceStates::CopyDestination
-            );
+            m_StateTracker.requireTextureState(tex, subresource, ResourceStates::CopyDestination);
         }
         commitBarriers();
 

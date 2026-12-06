@@ -112,8 +112,12 @@ namespace RHI::Vulkan
 
         endRenderPass();
         requireBufferState(buffer, ResourceStates::CopySource);
+        if (m_EnableAutoBarriers) {
+            m_StateTracker.requireTextureState(tex, { mipLevel, 1, baseArrayLayer, 1 }, ResourceStates::CopyDestination);
+        }
         commitBarriers();
         m_CurrentCommandBuffer->trackResource(buf);
+        m_CurrentCommandBuffer->trackResource(tex);
 
         const uint32_t mipWidth = std::max(tex->desc.width >> mipLevel, 1u);
         const uint32_t mipHeight = std::max(tex->desc.height >> mipLevel, 1u);
@@ -140,8 +144,12 @@ namespace RHI::Vulkan
 
         endRenderPass();
         requireBufferState(buffer, ResourceStates::CopySource);
+        if (m_EnableAutoBarriers) {
+            m_StateTracker.requireTextureState(tex, kAllSubresources, ResourceStates::CopyDestination);
+        }
         commitBarriers();
         m_CurrentCommandBuffer->trackResource(buf);
+        m_CurrentCommandBuffer->trackResource(tex);
 
         FormatInfo formatInfo = getFormatInfo(tex->getDesc().format);
         uint32_t mipWidth = tex->getDesc().width, mipHeight = tex->getDesc().height, mipDepth = tex->getDesc().depth;
