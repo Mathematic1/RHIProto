@@ -129,7 +129,7 @@ namespace RHI::Vulkan
 
         {  ResourceStates::NonPixelShaderResource,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,                                                  VK_ACCESS_SHADER_READ_BIT,
-         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT | VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT },
+         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT                                                                                                                                                 },
 
         { ResourceStates::UnorderedAccess,
          VK_IMAGE_LAYOUT_GENERAL,                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
