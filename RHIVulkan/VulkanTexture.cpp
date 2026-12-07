@@ -339,8 +339,9 @@ namespace RHI::Vulkan
         samplerInfo.mipLodBias = 0.0f;
         samplerInfo.anisotropyEnable = desc.anisotropyEnable ? VK_TRUE : VK_FALSE;
         samplerInfo.maxAnisotropy = desc.maxAnisotropy;
-        samplerInfo.compareEnable = VK_FALSE;
-        samplerInfo.compareOp = VK_COMPARE_OP_ALWAYS;
+        const bool comparison = desc.reductionType == SamplerReductionType::Comparison;
+        samplerInfo.compareEnable = comparison ? VK_TRUE : VK_FALSE;
+        samplerInfo.compareOp = comparison ? convertCompareOp(desc.compareOp) : VK_COMPARE_OP_ALWAYS;
         samplerInfo.minLod = 0.0f;
         samplerInfo.maxLod = std::numeric_limits<float>::max();
         samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;

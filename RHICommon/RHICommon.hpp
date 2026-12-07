@@ -387,6 +387,24 @@ namespace RHI
         MODE_MAX_ENUM = 0x7FFFFFFF
     };
 
+    enum CompareOp {
+        NEVER = 0,
+        LESS = 1,
+        EQUAL = 2,
+        LESS_OR_EQUAL = 3,
+        GREATER = 4,
+        NOT_EQUAL = 5,
+        GREATER_OR_EQUAL = 6,
+        ALWAYS = 7,
+        MAX_ENUM = 0x7FFFFFFF
+    };
+
+    // as nvrhi::SamplerReductionType; Minimum / Maximum are not supported yet
+    enum class SamplerReductionType : uint8_t {
+        Standard,
+        Comparison, // depth comparison: sampler2DShadow / samplerShadow
+    };
+
     struct SamplerDesc {
         SamplerAddressMode addressU = SamplerAddressMode::REPEAT;
         SamplerAddressMode addressV = SamplerAddressMode::REPEAT;
@@ -396,6 +414,9 @@ namespace RHI
         SamplerFilter mipFilter = SamplerFilter::LINEAR;
         bool anisotropyEnable = false;
         float maxAnisotropy = 1.0f;
+        SamplerReductionType reductionType = SamplerReductionType::Standard;
+        // used with SamplerReductionType::Comparison; nvrhi always uses LESS
+        CompareOp compareOp = CompareOp::LESS;
 
         constexpr SamplerDesc &setAddressU(SamplerAddressMode value) {
             addressU = value;
@@ -434,6 +455,16 @@ namespace RHI
 
         constexpr SamplerDesc &setMaxAnisotropy(float value) {
             maxAnisotropy = value;
+            return *this;
+        }
+
+        constexpr SamplerDesc &setReductionType(SamplerReductionType value) {
+            reductionType = value;
+            return *this;
+        }
+
+        constexpr SamplerDesc &setCompareOp(CompareOp value) {
+            compareOp = value;
             return *this;
         }
     };
@@ -1183,18 +1214,6 @@ namespace RHI
         FILL = 0,
         LINE = 1,
         POINT = 2,
-    };
-
-    enum CompareOp {
-        NEVER = 0,
-        LESS = 1,
-        EQUAL = 2,
-        LESS_OR_EQUAL = 3,
-        GREATER = 4,
-        NOT_EQUAL = 5,
-        GREATER_OR_EQUAL = 6,
-        ALWAYS = 7,
-        MAX_ENUM = 0x7FFFFFFF
     };
 
     enum class StencilOp {
