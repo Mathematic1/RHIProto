@@ -1324,13 +1324,19 @@ namespace RHI
 
         uint32_t renderTargetCount = 1;
         RenderTargetBlendState renderTargets[kMaxRenderTargets];
+        // as nvrhi::BlendState: the alpha of render target 0 also decides the multisample coverage
+        bool alphaToCoverageEnable = false;
 
         constexpr ColorBlendState &setRenderTarget(int32_t index, const RenderTargetBlendState &renderTarget) {
             renderTargets[index] = renderTarget; return *this;
         }
 
+        constexpr ColorBlendState &setAlphaToCoverageEnable(bool value) {
+            alphaToCoverageEnable = value; return *this;
+        }
+
         constexpr bool operator==(const ColorBlendState &other) const {
-            if (renderTargetCount != other.renderTargetCount) {
+            if (renderTargetCount != other.renderTargetCount || alphaToCoverageEnable != other.alphaToCoverageEnable) {
                 return false;
             }
             for (uint32_t rt = 0; rt < renderTargetCount; ++rt) {
@@ -1727,6 +1733,7 @@ namespace std
             for (uint32_t rt = 0; rt < state.renderTargetCount; ++rt) {
                 RHI::hash_combine(hash, state.renderTargets[rt]);
             }
+            RHI::hash_combine(hash, state.alphaToCoverageEnable);
             return hash;
         }
     };

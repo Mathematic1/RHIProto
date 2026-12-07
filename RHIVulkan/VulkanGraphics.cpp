@@ -179,7 +179,7 @@ namespace RHI::Vulkan
         multisampling.sampleShadingEnable = VK_FALSE; // enable sample shading in the pipeline
         multisampling.minSampleShading = 1.0f; // min fraction for sample shading; closer to one is smooth
         multisampling.pSampleMask = nullptr; // optional
-        multisampling.alphaToCoverageEnable = VK_FALSE; // optional
+        multisampling.alphaToCoverageEnable = desc.renderState.colorBlendState.alphaToCoverageEnable ? VK_TRUE : VK_FALSE;
         multisampling.alphaToOneEnable = VK_FALSE; // optional
 
         std::vector<VkPipelineColorBlendAttachmentState> colorBlendAttachments(fb->desc.colorAttachments.size());
