@@ -74,6 +74,9 @@ namespace RHI::Vulkan
 		/* for sampler anisotropy */
 		bool samplerAnisotropy = false;
 
+		/* for shadow maps: RenderState::depthClipEnable = false */
+		bool depthClamp = false;
+
 		/* for wireframe outlines */
 		bool geometryShader_ = true;
 		/* for tesselation experiments */

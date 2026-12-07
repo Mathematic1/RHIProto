@@ -131,6 +131,7 @@ namespace
         VulkanContextFeatures contextFeatures{
             .supportsScreenshots = true,
             .samplerAnisotropy = true,
+            .depthClamp = true,
             .geometryShader_ = true,
             .tessellationShader = true,
             .multiDrawIndirect = true,
@@ -355,6 +356,8 @@ namespace
         VkPhysicalDeviceFeatures deviceFeatures{};
         /* for sampler anisotropy */
         deviceFeatures.samplerAnisotropy = (VkBool32)(m_VulkanFeatures.samplerAnisotropy ? VK_TRUE : VK_FALSE);
+        /* for shadow maps: RenderState::depthClipEnable = false */
+        deviceFeatures.depthClamp = (VkBool32)(m_VulkanFeatures.depthClamp ? VK_TRUE : VK_FALSE);
         /* for wireframe outlines */
         deviceFeatures.geometryShader = (VkBool32)(m_VulkanFeatures.geometryShader_ ? VK_TRUE : VK_FALSE);
         /* for tesselation experiments */

@@ -163,6 +163,14 @@ namespace RHI::Vulkan
         rasterizer.polygonMode = convertFillMode(desc.renderState.fillMode);
         rasterizer.cullMode = convertCullMode(desc.renderState.cullMode);
         rasterizer.frontFace = desc.renderState.CCWCullMode ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+        // D3D semantics as in nvrhi: no depth clip means depth is clamped (needs the depthClamp feature)
+        rasterizer.depthClampEnable = desc.renderState.depthClipEnable ? VK_FALSE : VK_TRUE;
+        // unlike nvrhi, a slope-only bias enables the bias too
+        rasterizer.depthBiasEnable =
+            (desc.renderState.depthBias != 0 || desc.renderState.slopeScaledDepthBias != 0.0f) ? VK_TRUE : VK_FALSE;
+        rasterizer.depthBiasConstantFactor = static_cast<float>(desc.renderState.depthBias);
+        rasterizer.depthBiasClamp = desc.renderState.depthBiasClamp;
+        rasterizer.depthBiasSlopeFactor = desc.renderState.slopeScaledDepthBias;
         rasterizer.lineWidth = 1.0f;
 
         VkPipelineMultisampleStateCreateInfo multisampling{};

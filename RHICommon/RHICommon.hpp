@@ -1360,10 +1360,22 @@ namespace RHI
         // multisampling
         bool multisampleAA = false;
 
+        // depth bias and depth clip, as nvrhi::RasterState (D3D semantics):
+        // the constant bias is in depth-buffer units, the bias is applied when either
+        // depthBias or slopeScaledDepthBias is set; depthClipEnable = false clamps depth
+        // instead of clipping (shadow casters behind the near plane), Vulkan needs the
+        // depthClamp device feature for it
+        int depthBias = 0;
+        float depthBiasClamp = 0.0f;
+        float slopeScaledDepthBias = 0.0f;
+        bool depthClipEnable = true;
+
         constexpr bool operator==(const RenderState &other) const {
             return fillMode == other.fillMode && cullMode == other.cullMode && CCWCullMode == other.CCWCullMode &&
                    depthStencilState == other.depthStencilState && colorBlendState == other.colorBlendState &&
-                   multisampleAA == other.multisampleAA;
+                   multisampleAA == other.multisampleAA && depthBias == other.depthBias &&
+                   depthBiasClamp == other.depthBiasClamp && slopeScaledDepthBias == other.slopeScaledDepthBias &&
+                   depthClipEnable == other.depthClipEnable;
         }
 
         constexpr bool operator!=(const RenderState &other) const {
@@ -1711,6 +1723,10 @@ namespace std
             RHI::hash_combine(hash, state.depthStencilState);
             RHI::hash_combine(hash, state.colorBlendState);
             RHI::hash_combine(hash, state.multisampleAA);
+            RHI::hash_combine(hash, state.depthBias);
+            RHI::hash_combine(hash, state.depthBiasClamp);
+            RHI::hash_combine(hash, state.slopeScaledDepthBias);
+            RHI::hash_combine(hash, state.depthClipEnable);
             return hash;
         }
     };
