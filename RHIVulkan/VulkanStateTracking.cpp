@@ -223,6 +223,22 @@ namespace RHI::Vulkan
             return;
         }
 
+        // A buffer bound in two roles (vertices and indices, a vertex buffer that a shader also reads)
+        // is required in each of them on every draw; the tracker merges that into a barrier between
+        // equal states. Unless it is a UAV barrier it synchronises nothing and must not end the pass.
+        const auto synchronises = [](const BufferBarrier &barrier) {
+            return barrier.stateBefore != barrier.stateAfter ||
+                   (barrier.stateAfter & ResourceStates::UnorderedAccess) != ResourceStates::Unknown;
+        };
+        bool anyBufferBarrier = false;
+        for (const BufferBarrier &barrier : bufferBarriers) {
+            anyBufferBarrier = anyBufferBarrier || synchronises(barrier);
+        }
+        if (textureBarriers.empty() && !anyBufferBarrier) {
+            m_StateTracker.clearBarriers();
+            return;
+        }
+
         endRenderPass();
 
         std::vector<VkImageMemoryBarrier> imageBarriers;
@@ -307,6 +323,9 @@ namespace RHI::Vulkan
         imageBarriers.clear();
 
         for (const BufferBarrier &barrier : bufferBarriers) {
+            if (!synchronises(barrier)) {
+                continue;
+            }
             const ResourceStateMapping before = convertResourceState(barrier.stateBefore);
             const ResourceStateMapping after = convertResourceState(barrier.stateAfter);
             Buffer *buffer = static_cast<Buffer *>(barrier.buffer);
