@@ -517,6 +517,7 @@ namespace RHI::Vulkan
                 ResourceStates::CopyDestination
             );
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
 
         vkCmdCopyImage(
@@ -629,6 +630,7 @@ namespace RHI::Vulkan
                 ResourceStates::CopyDestination
             );
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
 
         vkCmdBlitImage(
@@ -680,6 +682,7 @@ namespace RHI::Vulkan
                 ResourceStates::CopyDestination
             );
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
 
         vkCmdResolveImage(
@@ -716,6 +719,7 @@ namespace RHI::Vulkan
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(tex, subresource, ResourceStates::CopyDestination);
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
 
         vkCmdClearColorImage(
@@ -768,6 +772,7 @@ namespace RHI::Vulkan
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(tex, subresources, ResourceStates::CopyDestination);
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
 
         vkCmdClearDepthStencilImage(

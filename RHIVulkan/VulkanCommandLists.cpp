@@ -115,6 +115,7 @@ namespace RHI::Vulkan
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(tex, { mipLevel, 1, baseArrayLayer, 1 }, ResourceStates::CopyDestination);
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
         m_CurrentCommandBuffer->trackResource(buf);
         m_CurrentCommandBuffer->trackResource(tex);
@@ -147,6 +148,7 @@ namespace RHI::Vulkan
         if (m_EnableAutoBarriers) {
             m_StateTracker.requireTextureState(tex, kAllSubresources, ResourceStates::CopyDestination);
         }
+        m_BindingStatesDirty = true;
         commitBarriers();
         m_CurrentCommandBuffer->trackResource(buf);
         m_CurrentCommandBuffer->trackResource(tex);
