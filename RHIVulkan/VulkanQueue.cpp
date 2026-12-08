@@ -48,6 +48,8 @@ namespace RHI::Vulkan
             if (CommandList *commandList = dynamic_cast<CommandList *>(commandLists[i])) {
                 if (TrackedCommandBufferPtr commandBuffer = commandList->getCurrentCommandBuffer()) {
                     commandBuffers[i] = commandBuffer->commandBuffer;
+                    // set under the lock: without an ID retireCommandBuffers would take it for finished
+                    commandBuffer->submissionID = m_LastSubmittedID;
                     // TODO:fix memory leaking
                     m_CommandBuffersInFlight.push_back(commandBuffer);
                 }

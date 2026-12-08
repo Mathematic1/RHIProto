@@ -109,7 +109,7 @@ namespace RHI::Vulkan
             static_cast<CommandList *>(commandLists[i])->executed(queue, submissionID);
         }
 
-        return 0;
+        return submissionID;
     }
 
     bool Device::waitForIdle()
