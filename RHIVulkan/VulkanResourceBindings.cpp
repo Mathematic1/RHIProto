@@ -237,9 +237,14 @@ bool WriteBindings(
                 const bool useGeneralLayout = item.type == DescriptorType::STORAGE_IMAGE ||
                                               (texture->permanentState & ResourceStates::UnorderedAccess) !=
                                                   ResourceStates::Unknown;
+                // a permanent state is not transitioned on binding: without DepthRead in it
+                // a depth texture stays in the shader read layout
+                const bool keepsShaderReadLayout =
+                    texture->permanentState != ResourceStates::Unknown &&
+                    (texture->permanentState & ResourceStates::DepthRead) == ResourceStates::Unknown;
                 if (useGeneralLayout) {
                     imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                } else if (isDepthFormat(convertFormat(texture->desc.format))) {
+                } else if (isDepthFormat(convertFormat(texture->desc.format)) && !keepsShaderReadLayout) {
                     imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
                 } else {
                     imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
