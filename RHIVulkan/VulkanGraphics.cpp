@@ -449,7 +449,9 @@ namespace RHI::Vulkan
         }
 
         if (state.indexBufferBinding.buffer &&
-            m_CurrentGraphicsState.indexBufferBinding.buffer != state.indexBufferBinding.buffer) {
+            (m_CurrentGraphicsState.indexBufferBinding.buffer != state.indexBufferBinding.buffer ||
+             m_CurrentGraphicsState.indexBufferBinding.offset != state.indexBufferBinding.offset ||
+             m_CurrentGraphicsState.indexBufferBinding.index32BitType != state.indexBufferBinding.index32BitType)) {
             Buffer *indexBuf = dynamic_cast<Buffer *>(state.indexBufferBinding.buffer);
             vkCmdBindIndexBuffer(
                 m_CurrentCommandBuffer->commandBuffer,

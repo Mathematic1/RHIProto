@@ -160,8 +160,8 @@ namespace RHI
 
         bool operator==(const Color &other) const {
             constexpr float eps = 1e-5f;
-            return std::fabs(r - other.r) < eps && std::fabs(b - other.b) && std::fabs(g - other.g) &&
-                   std::fabs(a - other.a);
+            return std::fabs(r - other.r) < eps && std::fabs(b - other.b) < eps && std::fabs(g - other.g) < eps &&
+                   std::fabs(a - other.a) < eps;
         }
         bool operator!=(const Color &other) const {
             return !(*this == other);
